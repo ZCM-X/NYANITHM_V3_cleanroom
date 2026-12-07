@@ -1,0 +1,176 @@
+/* config.c —— 128 字节配置块, 布局与存储位置完全对齐作者固件(v2/v3 同款)
+ *
+ * 之前净室版有两处硬伤, 直接导致"AIR 乱、灯不对劲":
+ *   1) 字段偏移错位: 净室版按 6 个 heightOffset + lightLimit@24 解析,
+ *      而作者固件是 5 个 heightOffset + lightLimit@22 + latency@23.
+ *      => 读进来的是错位的垃圾: AIR 偏移全错、灯亮度读成 0.
+ *   2) 存储位置不同: 净室版写 0x101FC000/32 槽, 原厂写最后 4KB(0x101FF000)/16 页.
+ *      => 自己的固件永远看不到机器上已有的 airMin/airMax, 一直跑默认 50/400.
+ * 现在两边都按原厂来: 位置 0x101FF000, 16 页 x 256, 遇到第一个坏页就停(和原厂同款).
+ */
+#include "config.h"
+
+#include <string.h>
+
+#include "board.h"
+#include "hardware/flash.h"
+#include "hardware/sync.h"
+
+/* 原厂 v2 的版本号; 净室版是 0x04. 两个都接受, 存回时保留原样. */
+#define CFG_VER_V2      0x03u
+
+static nyan_config_t g_cfg;
+static bool g_has_saved = false;
+static uint8_t g_slot = 0;
+static uint8_t g_ver = CONFIG_VERSION;
+
+static const uint8_t *slot_ptr(unsigned index)
+{
+    return (const uint8_t *)(CONFIG_FLASH_BASE + (uintptr_t)index * CONFIG_SLOT_STRIDE);
+}
+
+static bool raw_valid(const uint8_t raw[CONFIG_SIZE])
+{
+    if (raw[0] != CONFIG_MAGIC) {
+        return false;
+    }
+    if (raw[1] != CFG_VER_V2 && raw[1] != CONFIG_VERSION) {
+        return false;
+    }
+    uint8_t x = 0;
+    for (unsigned i = 0; i < CONFIG_SIZE - 1u; ++i) {
+        x ^= raw[i];
+    }
+    return x == raw[CONFIG_SIZE - 1u];
+}
+
+/* 偏移 12..23 = heightOffset[0..5] (v3 是 6 路! 作者固件里 #12 #14 #16 #18 #20 之后
+ * 还有一条 ldrh #22 = 第 6 个偏移), 24 = lightLimit, 25 = latency.
+ * 之前按 v2 的"5 偏移 + 亮度@22"改过一次, 结果是亮度读成了 heightOffset[5] 的低字节
+ * (通常 0) -> 灯全灭, 而配置软件写 raw[24] 又读不到 -> 调不回来. */
+static void raw_unpack(const uint8_t raw[CONFIG_SIZE], nyan_config_t *cfg)
+{
+    cfg->cfg0 = raw[3];
+    cfg->cfg1 = raw[4];
+    cfg->cfg2 = raw[5];
+    cfg->cfg3 = raw[6];
+    cfg->mode = raw[7];
+    cfg->air_max = (uint16_t)raw[8] | ((uint16_t)raw[9] << 8);
+    cfg->air_min = (uint16_t)raw[10] | ((uint16_t)raw[11] << 8);
+    for (unsigned i = 0; i < 6u; ++i) {
+        cfg->height_offset[i] = (int16_t)((uint16_t)raw[12u + 2u * i] |
+                                          ((uint16_t)raw[13u + 2u * i] << 8));
+    }
+    cfg->light_limit = raw[24];
+    cfg->latency = raw[25];
+    cfg->cfg_ver = raw[1];
+}
+
+static void raw_pack(const nyan_config_t *cfg, uint8_t raw[CONFIG_SIZE])
+{
+    memset(raw, 0, CONFIG_SIZE);
+    raw[0] = CONFIG_MAGIC;
+    raw[1] = cfg->cfg_ver ? cfg->cfg_ver : CONFIG_VERSION;
+    raw[2] = CONFIG_HW_VERSION;
+    raw[3] = cfg->cfg0;
+    raw[4] = cfg->cfg1;
+    raw[5] = cfg->cfg2;
+    raw[6] = cfg->cfg3;
+    raw[7] = cfg->mode;
+    raw[8] = (uint8_t)(cfg->air_max & 0xFFu);
+    raw[9] = (uint8_t)(cfg->air_max >> 8);
+    raw[10] = (uint8_t)(cfg->air_min & 0xFFu);
+    raw[11] = (uint8_t)(cfg->air_min >> 8);
+    for (unsigned i = 0; i < 6u; ++i) {
+        uint16_t v = (uint16_t)cfg->height_offset[i];
+        raw[12u + 2u * i] = (uint8_t)(v & 0xFFu);
+        raw[13u + 2u * i] = (uint8_t)(v >> 8);
+    }
+    raw[24] = cfg->light_limit;
+    raw[25] = cfg->latency;
+    uint8_t x = 0;
+    for (unsigned i = 0; i < CONFIG_SIZE - 1u; ++i) {
+        x ^= raw[i];
+    }
+    raw[CONFIG_SIZE - 1u] = x;
+}
+
+static void config_defaults(nyan_config_t *cfg)
+{
+    memset(cfg, 0, sizeof(*cfg));
+    cfg->mode = MODE_CHUNITHM;
+    cfg->air_max = 400u;
+    cfg->air_min = 50u;
+    cfg->light_limit = 255u;
+    cfg->cfg_ver = CONFIG_VERSION;
+}
+
+void config_init(void)
+{
+    config_defaults(&g_cfg);
+    g_has_saved = false;
+
+    /* 原厂同款扫描: 从第 0 页往后, 遇到第一个坏页就停, 取最后一张好页.
+     * (原厂就是"顺序写、顺序读、读到坏页为止", 不靠计数器.) */
+    bool found = false;
+    for (unsigned i = 0; i < CONFIG_SLOT_COUNT; ++i) {
+        if (!raw_valid(slot_ptr(i))) {
+            break;
+        }
+        g_slot = (uint8_t)i;
+        found = true;
+    }
+    if (found) {
+        raw_unpack(slot_ptr(g_slot), &g_cfg);
+        g_ver = g_cfg.cfg_ver;
+        g_has_saved = true;
+    }
+}
+
+const nyan_config_t *config_get(void)
+{
+    return &g_cfg;
+}
+
+void config_read_raw(uint8_t out[CONFIG_SIZE])
+{
+    raw_pack(&g_cfg, out);
+}
+
+bool config_apply_raw(const uint8_t in[CONFIG_SIZE])
+{
+    if (!raw_valid(in)) {
+        return false;
+    }
+    raw_unpack(in, &g_cfg);
+    return true;
+}
+
+void config_save(void)
+{
+    uint8_t raw[CONFIG_SIZE];
+    g_cfg.cfg_ver = g_ver;
+    raw_pack(&g_cfg, raw);
+
+    /* 原厂同款轮转: 已有内容就写下一页; 写满 16 页就整扇区擦掉从第 0 页重来 */
+    uint8_t next = g_has_saved ? (uint8_t)((g_slot + 1u) % CONFIG_SLOT_COUNT) : 0u;
+    uint32_t offset = CONFIG_FLASH_OFFSET + (uint32_t)next * CONFIG_SLOT_STRIDE;
+
+    uint32_t ints = save_and_disable_interrupts();
+    if (next == 0u) {
+        flash_range_erase(CONFIG_FLASH_OFFSET, FLASH_SECTOR_SIZE);
+    }
+    flash_range_program(offset, raw, CONFIG_SLOT_STRIDE);
+    restore_interrupts(ints);
+
+    g_slot = next;
+    g_has_saved = true;
+}
+
+void config_reset(void)
+{
+    config_defaults(&g_cfg);
+    g_has_saved = false;
+    g_slot = 0;
+    g_ver = CONFIG_VERSION;
+}

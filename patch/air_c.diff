@@ -1,0 +1,421 @@
+--- a/src/air.c
++++ b/src/air.c
+@@ -1,67 +1,51 @@
++/* air.c —— AIR 硬件层 (VL53L0X x6 + PCA954X 通道切换)
++ *
++ * 这里管: 上场/自愈/标定挂接/固定周期 tick.
++ * 判定全在 air_filter.c, 隔空触发/掉档的修复都在那边.
++ */
+ #include "air.h"
+ 
+ #include "air_cal.h"
++#include "air_filter.h"
+ #include "board.h"
+ #include "config.h"
++#include "nyan_tune.h"
+ #include "pico/time.h"
+ #include "vl53l0x.h"
+ 
+-#define AIR_MEDIAN_N             1       /* 1 = 不做时间滤波(0 附加延迟) */
+-#define AIR_SAMPLE_STALE_MS      300     /* 某路超时无样本 -> 视为没有手 */
+-#define AIR_INVALID_MM           30000   /* 无效哨兵值 */
+-#define AIR_MERGE_MIN_VALID      1
+-#define AIR_MERGE_CLUSTER_MM     70      /* 最高簇容差: 两路差 <= 70 视为同一目标 */
+-#define AIR_MERGE_GATE_MM        100     /* 合并高度跳变门限(连续两帧才跟随) */
+-#define AIR_BAND_HYST_MM         8
+-/* 判定带下沿 = air_min - 4: 手比第一束再低 4mm 以内还收, 再低就不收.
+- * (原先是 air_min-18, 等于把触发下沿拉低了 18mm, 手还没抬到官机第一束就触发) */
+-#define AIR_BAND_LOW_MM          4
+-#define AIR_RELEASE_MS           25
+-
+-/* 上场/自愈(2026-10-07): 逐路初始化+启动, 失败重试, 掉线自动救回 */
+-#define AIR_BOOT_SETTLE_MS       10      /* 上电后等传感器稳定再碰 I2C(官方固件在 I2C 前也会等) */
+-#define AIR_INIT_TRIES           3u      /* 每路初始化失败重试次数 */
++/* 上场/自愈(保留旧固件思路): 逐路初始化+启动, 失败重试, 掉线自动救回 */
++#define AIR_BOOT_SETTLE_MS       10
++#define AIR_INIT_TRIES           3u
+ #define AIR_INIT_RETRY_MS        5u
+-#define AIR_START_SPREAD_MS      3u      /* 逐路启动间隔: 把六路测量窗口在 20ms 周期里摊开 */
+-#define AIR_REVIVE_SILENT_MS     8000u   /* 某路这么久完全没有样本 -> 判为掉线 */
+-#define AIR_REVIVE_COOLDOWN_MS   8000u   /* 两次重初始化之间的最小间隔 */
+-#define AIR_REVIVE_MAX_TRIES     3u      /* 每次开机最多重初始化几次(死硬件不要反复试) */
+-
+-/* 游戏官机的 6 束 -> 高度阶梯(来自游戏本体的判定逆向) */
+-#define AIR_GAME_STEPS           11
+-static const int16_t kGameH[AIR_GAME_STEPS] =
+-    { 75, 95, 110, 120, 130, 140, 150, 160, 170, 185, 205 };
+-static const uint8_t kGameMask[AIR_GAME_STEPS] =
+-    { 0x01u, 0x03u, 0x02u, 0x06u, 0x04u, 0x0Cu, 0x08u, 0x18u, 0x10u, 0x30u, 0x20u };
+-#define AIR_GAME_HYST            3
+-#define AIR_GAME_MAX_STEP        3
++#define AIR_START_SPREAD_MS      3u
++#define AIR_REVIVE_SILENT_MS     8000u
++#define AIR_REVIVE_COOLDOWN_MS   8000u
++#define AIR_REVIVE_MAX_TRIES     3u
++
++/* 判定 tick: 传感器 20~30ms 出一个数, 判定按 10ms 跑,
++ * 中值只按"真来了新样本"推进(见 air_filter.c), 所以这个 tick 只影响时间常数 */
++#define AIR_TICK_MS              10u
+ 
+ static vl53_t sensors[AIR_SENSOR_COUNT];
+ 
+ uint16_t air_raw[AIR_SENSOR_COUNT];
+ int16_t air_height[AIR_SENSOR_COUNT];
+-int16_t air_merged = AIR_INVALID_MM;
++int16_t air_merged = AF_INVALID;
+ bool air_keys[6];
+ 
+-static uint16_t ring[AIR_SENSOR_COUNT][AIR_MEDIAN_N];
+-static uint8_t fill[AIR_SENSOR_COUNT];
+-static uint8_t ring_pos[AIR_SENSOR_COUNT];
++static af_t af;
++static int16_t cur_h[AIR_SENSOR_COUNT];
+ static uint32_t last_sample_ms[AIR_SENSOR_COUNT];
+-
+-static uint32_t arm_ms[AIR_SENSOR_COUNT];       /* 该路最近一次启动测距的时刻 */
+-static uint32_t revive_ms[AIR_SENSOR_COUNT];    /* 最近一次"掉线重初始化"的时刻 */
+-static uint8_t revive_tries[AIR_SENSOR_COUNT];  /* 本次开机已重初始化几次 */
+-
+-static uint32_t sample_seq = 0;
+-static uint32_t gate_seq = 0;
+-static uint8_t gate_count = 0;
+-
+-static int8_t game_step = -1;
+-static uint32_t game_lost_ms = 0;
++static uint32_t arm_ms[AIR_SENSOR_COUNT];
++static uint32_t revive_ms[AIR_SENSOR_COUNT];
++static uint8_t revive_tries[AIR_SENSOR_COUNT];
++
++static uint32_t last_tick_ms;
++static uint8_t pending_fresh;
+ 
+ /* 单路"初始化 -> 启动连续测距", 失败自动重试.
+  * 必须逐路做并立刻启动: 六路同一时刻开始测距时, 相邻 TOF 会同时发射激光互相串扰
+- * (表现为 air 随机爆/多个带一起闪), 逐路启动把测量窗口在 20ms 周期里摊开. */
++ * (表现为 air 随机爆/多个带一起闪), 逐路启动把测量窗口在周期里摊开. */
+ static bool air_boot_sensor(unsigned index)
+ {
+     uint32_t now = to_ms_since_boot(get_absolute_time());
+@@ -91,109 +75,25 @@
+     for (unsigned i = 0; i < AIR_SENSOR_COUNT; ++i) {
+         sensors[i].address = AIR_SENSOR_ADDRESS;
+         air_raw[i] = 4093u;
+-        air_height[i] = 4094;
+-        fill[i] = 0;
+-        ring_pos[i] = 0;
+-        last_sample_ms[i] = 0;
+-        arm_ms[i] = 0;
+-        revive_ms[i] = 0;
+-        revive_tries[i] = 0;
+-    }
+-    air_merged = AIR_INVALID_MM;
+-    sample_seq = 0;
+-    gate_seq = 0;
+-    gate_count = 0;
+-    game_step = -1;
+-    game_lost_ms = 0;
++        air_height[i] = AF_INVALID;
++        cur_h[i] = AF_INVALID;
++        last_sample_ms[i] = 0u;
++        arm_ms[i] = 0u;
++        revive_ms[i] = 0u;
++        revive_tries[i] = 0u;
++    }
++    af_reset(&af);
++    air_merged = AF_INVALID;
++    last_tick_ms = 0u;
++    pending_fresh = 0u;
++    for (unsigned j = 0; j < 6; ++j) {
++        air_keys[j] = false;
++    }
+ 
+     for (unsigned i = 0; i < AIR_SENSOR_COUNT; ++i) {
+         air_boot_sensor(i);
+         sleep_ms(AIR_START_SPREAD_MS);
+     }
+-}
+-
+-static void air_push_sample(unsigned index, uint16_t raw)
+-{
+-    air_raw[index] = raw;
+-    last_sample_ms[index] = to_ms_since_boot(get_absolute_time());
+-
+-    uint16_t value = raw;
+-    if (raw == 0u || raw == 4093u || raw >= 8190u) {
+-        value = AIR_INVALID_MM;
+-    }
+-    ring[index][ring_pos[index]] = value;
+-    ring_pos[index] = (uint8_t)((ring_pos[index] + 1u) % AIR_MEDIAN_N);
+-    if (fill[index] < AIR_MEDIAN_N) {
+-        fill[index]++;
+-    }
+-    sample_seq++;
+-}
+-
+-static uint16_t air_ring_median(const uint16_t *values, uint8_t count)
+-{
+-    uint16_t tmp[AIR_MEDIAN_N];
+-    if (count == 0) {
+-        return AIR_INVALID_MM;
+-    }
+-    for (uint8_t i = 0; i < count; ++i) {
+-        tmp[i] = values[i];
+-    }
+-    for (uint8_t i = 1; i < count; ++i) {
+-        uint16_t value = tmp[i];
+-        int8_t j = (int8_t)i - 1;
+-        while (j >= 0 && tmp[j] > value) {
+-            tmp[j + 1] = tmp[j];
+-            j--;
+-        }
+-        tmp[j + 1] = value;
+-    }
+-    return tmp[count / 2];
+-}
+-
+-/* 最高簇合并: 最高一路若还有第二路在容差内 -> 取最高; 孤立高读数(单路毛刺) -> 取中位 */
+-static int16_t air_merge_heights(const int16_t *values, uint8_t count,
+-                                 int16_t band_low, int16_t band_high)
+-{
+-    int16_t tmp[8];
+-    uint8_t valid = 0;
+-    for (uint8_t i = 0; i < count; ++i) {
+-        if (values[i] > 0 && values[i] >= band_low && values[i] <= band_high) {
+-            tmp[valid++] = values[i];
+-        }
+-    }
+-    if (valid < AIR_MERGE_MIN_VALID) {
+-        return AIR_INVALID_MM;
+-    }
+-    for (uint8_t i = 1; i < valid; ++i) {
+-        int16_t value = tmp[i];
+-        int8_t j = (int8_t)i - 1;
+-        while (j >= 0 && tmp[j] > value) {
+-            tmp[j + 1] = tmp[j];
+-            j--;
+-        }
+-        tmp[j + 1] = value;
+-    }
+-    if (valid >= 2u && tmp[valid - 1] - tmp[valid - 2] <= AIR_MERGE_CLUSTER_MM) {
+-        return tmp[valid - 1];
+-    }
+-    return tmp[(valid - 1) / 2];
+-}
+-
+-static int8_t air_nearest_step(int16_t target)
+-{
+-    int8_t best = 0;
+-    int32_t best_diff = 0x7FFFFFFF;
+-    for (int i = 0; i < AIR_GAME_STEPS; ++i) {
+-        int32_t diff = (int32_t)kGameH[i] - (int32_t)target;
+-        if (diff < 0) {
+-            diff = -diff;
+-        }
+-        if (diff < best_diff) {
+-            best_diff = diff;
+-            best = (int8_t)i;
+-        }
+-    }
+-    return best;
+ }
+ 
+ /* 掉线自愈: 只有"这一路完全没有样本"(不是读偏)才重初始化, 8 秒一次、最多 3 次;
+@@ -266,20 +166,34 @@
+     }
+ }
+ 
++/* 原始读数 -> 高度(mm). 0 / 4093 / >=8190 都是 VL53 的无效/超时返回值 */
++static int16_t air_raw_to_mm(uint16_t raw)
++{
++    if (raw == 0u || raw == 4093u || raw >= 8190u) {
++        return (int16_t)AF_INVALID;
++    }
++    return (int16_t)raw;
++}
++
+ void air_update(void)
+ {
+     uint32_t now = to_ms_since_boot(get_absolute_time());
+ 
++    /* ---- 采样 ---- */
++    uint8_t fresh = 0u;
+     for (unsigned i = 0; i < AIR_SENSOR_COUNT; ++i) {
+         if (!vl53_mux_select(i)) {
+             continue;
+         }
+         uint16_t range = 0;
+         if (vl53_read_if_ready(&sensors[i], &range)) {
+-            air_push_sample(i, range);
++            air_raw[i] = range;
++            last_sample_ms[i] = now ? now : 1u;
++            fresh |= (uint8_t)(1u << i);
+             air_cal_feed((uint8_t)i, range, now);
+         }
+     }
++    pending_fresh |= fresh;
+ 
+     air_revive_check(now);
+     air_cal_poll(now);
+@@ -293,118 +207,59 @@
+     }
+     int16_t d_h = (int16_t)(((int32_t)(air_max - air_min) * 21) >> 7);
+ 
+-    /* 各路中值 + 高度偏移 */
+-    for (unsigned i = 0; i < AIR_SENSOR_COUNT; ++i) {
+-        int32_t value = AIR_INVALID_MM;
+-        if (fill[i] > 0 && (now - last_sample_ms[i]) <= AIR_SAMPLE_STALE_MS) {
+-            value = air_ring_median(ring[i], fill[i]);
+-        }
+-        if (value < AIR_INVALID_MM) {
+-            value += cfg->height_offset[i];
+-            if (value < 0) {
+-                value = 0;
+-            } else if (value > AIR_INVALID_MM) {
+-                value = AIR_INVALID_MM;
++    /* ---- 每路当前高度(加偏移, 超时视为没有手) ---- */
++    for (unsigned i = 0; i < AIR_SENSOR_COUNT; ++i) {
++        int16_t v = (int16_t)AF_INVALID;
++        bool has = (last_sample_ms[i] != 0u) &&
++                   ((now - last_sample_ms[i]) <= NYAN_AIR_SAMPLE_STALE_MS);
++        if (has) {
++            v = air_raw_to_mm(air_raw[i]);
++        }
++        if (v < (int16_t)AF_INVALID) {
++            int32_t adj = (int32_t)v + (int32_t)cfg->height_offset[i];
++            if (adj < 0) {
++                adj = 0;
++            } else if (adj >= AF_INVALID) {
++                adj = AF_INVALID - 1;
+             }
+-        }
+-        air_height[i] = (int16_t)value;
+-    }
+-
+-    /* 标定期间不输出 AIR, 但高度照常刷新(抓数工具要能看着调) */
++            v = (int16_t)adj;
++        }
++        cur_h[i] = v;
++        air_height[i] = v;
++    }
++
++    /* ---- 标定期间不输出 AIR, 但高度照常刷新(抓数工具要能看着调) ---- */
+     if (air_cal_active()) {
+-        air_merged = AIR_INVALID_MM;
+-        game_step = -1;
+-        game_lost_ms = 0;
++        air_merged = AF_INVALID;
++        af_reset(&af);
++        pending_fresh = 0u;
+         for (unsigned j = 0; j < 6; ++j) {
+             air_keys[j] = false;
+         }
+         return;
+     }
+ 
+-    /* 多路合并成单一高度(跳变门限: 连续两帧才跟随) */
+-    int16_t merged = air_merge_heights(air_height, AIR_SENSOR_COUNT,
+-                                       (int16_t)(air_min - AIR_BAND_LOW_MM),
+-                                       (int16_t)(air_min + d_h * 6 + 10 + AIR_BAND_HYST_MM));
+-    if (merged >= AIR_INVALID_MM) {
+-        air_merged = AIR_INVALID_MM;
+-        gate_count = 0;
+-        gate_seq = sample_seq;
+-    } else if (sample_seq != gate_seq) {
+-        gate_seq = sample_seq;
+-        if (air_merged >= AIR_INVALID_MM) {
+-            air_merged = merged;
+-            gate_count = 0;
+-        } else {
+-            int16_t diff = (int16_t)(merged - air_merged);
+-            if (diff < 0) {
+-                diff = (int16_t)(-diff);
+-            }
+-            if (diff <= AIR_MERGE_GATE_MM) {
+-                air_merged = merged;
+-                gate_count = 0;
+-            } else if (++gate_count >= 2u) {
+-                air_merged = merged;
+-                gate_count = 0;
+-            }
+-        }
+-    }
+-
+-    /* 按游戏判定: 合并高度 -> 目标高度 -> 官方合法束集合阶梯 */
+-    int16_t h = air_merged;
+-    bool height_valid = (h > 0 && h < AIR_INVALID_MM);
+-    if (height_valid) {
+-        int16_t span = d_h > 0 ? d_h : 1;
+-        int32_t rel = (int32_t)h - air_min;
+-        if (rel < 0) {
+-            rel = 0;
+-        }
+-        int32_t target;
+-        int32_t band = rel / span;
+-        if (band >= 5) {
+-            target = kGameH[AIR_GAME_STEPS - 1];
+-        } else {
+-            int32_t frac = rel - band * span;
+-            int32_t low = kGameH[band * 2];
+-            int32_t high = kGameH[band * 2 + 2];
+-            target = low + (high - low) * frac / span;
+-        }
+-
+-        int8_t step = game_step;
+-        if (step < 0) {
+-            step = air_nearest_step((int16_t)target);
+-        } else {
+-            int32_t twice = 2 * target;
+-            int8_t moved = 0;
+-            while (step < AIR_GAME_STEPS - 1 &&
+-                   twice > (int32_t)kGameH[step] + kGameH[step + 1] + 2 * AIR_GAME_HYST) {
+-                step++;
+-                if (++moved >= AIR_GAME_MAX_STEP) {
+-                    break;
+-                }
+-            }
+-            moved = 0;
+-            while (step > 0 &&
+-                   twice < (int32_t)kGameH[step - 1] + kGameH[step] - 2 * AIR_GAME_HYST) {
+-                step--;
+-                if (++moved >= AIR_GAME_MAX_STEP) {
+-                    break;
+-                }
+-            }
+-        }
+-        game_step = step;
+-        game_lost_ms = 0;
+-    } else if (game_step >= 0) {
+-        if (game_lost_ms == 0) {
+-            game_lost_ms = now;
+-        }
+-        if (now - game_lost_ms >= AIR_RELEASE_MS) {
+-            game_step = -1;
+-        }
+-    }
+-
+-    uint8_t mask = (game_step >= 0) ? kGameMask[game_step] : 0u;
++    /* ---- 固定 tick 判定 ---- */
++    if (last_tick_ms == 0u) {
++        last_tick_ms = now ? now : 1u;
++        return;
++    }
++    uint32_t dt = now - last_tick_ms;
++    if (dt < AIR_TICK_MS) {
++        return;
++    }
++    last_tick_ms = now;
++
++    int16_t band_lo = (int16_t)(air_min - NYAN_AIR_BAND_LOW_MM);
++    int16_t band_hi = (int16_t)(air_min + d_h * 6 + 10 + NYAN_AIR_BAND_HYST_MM);
++
++    af_update(&af, cur_h, pending_fresh, band_lo, band_hi, air_min, d_h, (int32_t)dt, now);
++    pending_fresh = 0u;
++
++    air_merged = af_merged(&af);
++    uint8_t mask = af_mask(&af);
+     for (unsigned j = 0; j < 6; ++j) {
+-        air_keys[j] = (mask >> j) & 1u;
++        air_keys[j] = ((mask >> j) & 1u) != 0u;
+     }
+ }
+ 

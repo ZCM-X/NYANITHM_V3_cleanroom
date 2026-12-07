@@ -1,0 +1,29 @@
+--- a/src/main.c
++++ b/src/main.c
+@@ -1,3 +1,11 @@
++/* main.c —— 主循环
++ *
++ * 相对旧固件的改动:
++ *   1) touch_update() 现在是"没收到新的一帧就直接返回", 所以主循环多跑几次
++ *      也不会把判定跑乱(旧固件每次迭代都重算一遍, 这才是参数失真的根因);
++ *   2) 顺序固定: 收帧 -> 判定 -> AIR -> 输出, 不再有"这一轮用的是上一轮的数据"
++ *      这种半新半旧的状态.
++ */
+ #include "air.h"
+ 
+ #include "commands.h"
+@@ -17,10 +25,10 @@
+     tusb_init();
+ 
+     while (true) {
+-        tud_task();
++        tud_task();        /* USB 栈优先: 报告别在队列里排队 */
+         commands_poll();
+-        touch_update();
+-        air_update();
+-        modes_update();
++        touch_update();    /* 帧锁: 没有完整新帧就立刻返回 */
++        air_update();      /* 内部 10ms tick + 增量采样 */
++        modes_update();    /* 键码/鼠标/灯效, 只读判定结果 */
+     }
+ }

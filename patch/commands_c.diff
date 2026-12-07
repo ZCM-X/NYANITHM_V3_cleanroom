@@ -1,0 +1,37 @@
+--- a/src/commands.c
++++ b/src/commands.c
+@@ -24,6 +24,7 @@
+ #define CMD_AIR_DEBUG     0xBAu
+ #define CMD_TOUCH_RAW     0xBBu
+ #define CMD_AIR_CAL       0xBCu
++#define CMD_TOUCH_STATS   0xBDu   /* 新增: 帧率/超时/极性, 8+4 字节 */
+ 
+ static uint8_t state = 0;   /* 0 = 等命令, 1 = 收载荷 */
+ static uint8_t pending_cmd = 0;
+@@ -139,6 +140,26 @@
+     case CMD_TOUCH_RAW: {
+         uint8_t out[128];
+         touch_debug_raw(out);
++        cdc_write_all(out, sizeof(out));
++        break;
++    }
++    case CMD_TOUCH_STATS: {
++        /* 12 字节: frames(u32) dt_ms(u16) timeouts(u32) polarity(u8) 保留(u8)
++         * 抓数工具加一个"读触摸统计"按钮就能看帧率掉不掉、极性判成哪边。 */
++        touch_stats_t s = touch_stats();
++        uint8_t out[12];
++        out[0] = (uint8_t)(s.frames & 0xFFu);
++        out[1] = (uint8_t)((s.frames >> 8) & 0xFFu);
++        out[2] = (uint8_t)((s.frames >> 16) & 0xFFu);
++        out[3] = (uint8_t)((s.frames >> 24) & 0xFFu);
++        out[4] = (uint8_t)(s.dt_ms & 0xFFu);
++        out[5] = (uint8_t)(s.dt_ms >> 8);
++        out[6] = (uint8_t)(s.timeouts & 0xFFu);
++        out[7] = (uint8_t)((s.timeouts >> 8) & 0xFFu);
++        out[8] = (uint8_t)((s.timeouts >> 16) & 0xFFu);
++        out[9] = (uint8_t)((s.timeouts >> 24) & 0xFFu);
++        out[10] = s.polarity;
++        out[11] = 0u;
+         cdc_write_all(out, sizeof(out));
+         break;
+     }

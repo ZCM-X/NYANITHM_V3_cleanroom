@@ -1,0 +1,12 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -15,7 +15,9 @@
+     src/main.c
+     src/config.c
+     src/touch.c
++    src/touch_logic.c
+     src/air.c
++    src/air_filter.c
+     src/air_cal.c
+     src/vl53l0x.c
+     src/leds.c

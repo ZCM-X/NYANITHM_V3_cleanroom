@@ -1,0 +1,25 @@
+# 编译产物
+build/
+build_*/
+dist/
+*.uf2
+*.elf
+*.bin
+*.map
+*.dis
+
+# 工具链 / SDK(从 tools/dl_toolchain.py 拉, 不进仓库)
+toolchain/
+tmp/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# 临时脚本
+tools/_*.py
+__pycache__/
+*.pyc

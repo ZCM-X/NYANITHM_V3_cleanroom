@@ -1,0 +1,756 @@
+--- a/src/touch.c
++++ b/src/touch.c
+@@ -1,3 +1,8 @@
++/* touch.c —— 触摸板硬件层
++ *
++ * 这里只做三件事: 收字节、按帧锁调度、把判定结果挂到对外接口上.
++ * 所有"判得多准"的逻辑都在 touch_logic.c, 那边可以脱离硬件跑测试.
++ */
+ #include "touch.h"
+ 
+ #include <string.h>
+@@ -5,81 +10,15 @@
+ #include "board.h"
+ #include "hardware/gpio.h"
+ #include "hardware/irq.h"
++#include "hardware/sync.h"
+ #include "hardware/uart.h"
++#include "nyan_tune.h"
+ #include "pico/time.h"
++#include "touch_logic.h"
+ 
+-/* touchData32 判定阈值(与官方/控制面板同口径) */
+-#define TOUCH_FILTER_THRESHOLD   50u
+-/* 4K/6K 即时通道: |raw-baseline| 去底噪后 >>5 与 40 比较 */
+-#define TOUCH_FAST_THRESHOLD     40u
+-#define TOUCH_NOISE_FLOOR_CAP    32u
++static tl_t tl;
+ 
+-/* ---- 整板共模漂移补偿: 拿起/放下、换桌子时整块面板的电容环境会突变 ----
+- * 用全通道带符号差值的中值估计共模漂移: 真实触摸只影响局部几个通道,
+- * 推不动 32 通道的中值; 所以中值够大且大多数通道同向时判定为环境变化,
+- * 直接把基线整体平移过去, 一个更新周期内消除误触发与粘键. */
+-#define TOUCH_COMMON_JUMP_MIN    96u     /* 中值绝对值超过该值才处理 */
+-#define TOUCH_COMMON_AGREE_BAND  512u    /* 与中值偏差在该带内算"同向漂移" */
+-#define TOUCH_COMMON_AGREE_MIN   20u     /* 至少这么多通道同向才执行回正 */
+-
+-/* ---- 异常状态保护 ---- */
+-#define TOUCH_MASS_ACTIVE_COUNT  24u     /* 同时判触发的通道数, 真实弹奏不可能 */
+-#define TOUCH_MASS_ACTIVE_MS     250u    /* 持续这么久: 整板基线直接重定 */
+-#define TOUCH_MASS_RISE_COUNT    12u     /* 短时间内多路同时新触发: 可疑, 还要看环境 */
+-#define TOUCH_MASS_RISE_MS       30u     /* "短时间" = 这么多毫秒之内 */
+-#define TOUCH_LATCH_WEAK_MS      4000u   /* 若信号持续这么久: 认为是基线漂移顶起的假按下 */
+-#define TOUCH_LATCH_WEAK_LEVEL   80u     /* filtered 强度低于该值算"若信号" */
+-#define TOUCH_STUCK_HARD_MS      60000u  /* 硬上限: 不管强弱, 单通道挂 60s 就重定基线 */
+-
+-#define TOUCH_ENV_AGREE_BAND   256u   /* 环境事件证据: 未参与通道偏移必须集中在窄带内 */
+-#define TOUCH_NEG_HANG_MIN      1024u  /* 基线高于 raw 超过此值视为悬挂 */
+-#define TOUCH_NEG_HANG_MS       1800u  /* 悬挂持续该时间 -> 把基线拉回 raw */
+-
+-volatile uint16_t touch_raw[TOUCH_CHANNEL_COUNT];
+-static volatile bool raw_valid[TOUCH_CHANNEL_COUNT];
+-
+-static uint16_t baseline[TOUCH_CHANNEL_COUNT];
+-static uint16_t noise_floor[TOUCH_CHANNEL_COUNT];
+-static bool baseline_ready = false;
+-
+-static uint16_t cal_min[TOUCH_CHANNEL_COUNT];
+-static uint16_t cal_max[TOUCH_CHANNEL_COUNT];
+-static uint32_t cal_sum[TOUCH_CHANNEL_COUNT];
+-static uint16_t cal_count[TOUCH_CHANNEL_COUNT];
+-static uint32_t cal_start_ms = 0;
+-
+-static uint8_t filtered[TOUCH_CHANNEL_COUNT];
+ uint8_t touch_data[TOUCH_CHANNEL_COUNT];
+-
+-/* 异常保护状态 */
+-static uint8_t hold_peak[TOUCH_CHANNEL_COUNT];   /* 本次按下期间的强度峰值 */
+-static uint8_t on_prev[TOUCH_CHANNEL_COUNT];     /* 上一次判断的 on 状态(用于找上升沿) */
+-static uint8_t rise_ch[TOUCH_CHANNEL_COUNT];     /* 当前窗口内哪些通道新触发了 */
+-static uint8_t rise_cnt;
+-static uint32_t rise_win_ms;
+-static uint32_t active_since[TOUCH_CHANNEL_COUNT];
+-static uint32_t mass_start_ms = 0;
+-static uint32_t neg_since[TOUCH_CHANNEL_COUNT];
+-
+-/* ---- 背面手掌抑制 ----
+- * 真机抓数(2026-10-07): 大巴掌糊在触摸板背面时, 电容从背侧耦合进来, 特征是
+- * "连续几个列的上下两排同时弱活动"(实测 9~10 路 / 5 个相邻列 / 强度 83~158);
+- * 而正常弹奏要么是单点窄区(手指, 强度 67~121), 要么强到饱和(整掌压正面 252).
+- * 命中"大面积 + 弱 + 持续"后, 只隐藏手掌落点范围内的弱通道:
+- * 强度超过 WEAK_MAX 的真实按压, 以及落点范围之外的其它输入, 都不受影响. */
+-#define TOUCH_BACKPALM_WEAK_MAX   170u   /* 弱信号上限(背面实测 <=158) */
+-#define TOUCH_BACKPALM_ENTER_CH   6u     /* 进入: 弱活动通道数 >= 6 */
+-#define TOUCH_BACKPALM_ENTER_COLS 3u     /* 进入: 连续整列(上下两排都弱活动) >= 3 */
+-#define TOUCH_BACKPALM_ENTER_MS   100u   /* 进入: 该形态持续 >= 100ms */
+-#define TOUCH_BACKPALM_KEEP_CH    4u     /* 保持: 弱活动通道数 >= 4, 低于立即解除 */
+-
+-static uint32_t backpalm_scope = 0xFFFFFFFFu;  /* bit=1 允许被隐藏(6K 上排=鼠标, 传 0xAAAAAAAA) */
+-static uint8_t backpalm_suppress = 0u;
+-static uint32_t backpalm_since = 0u;
+-static uint8_t backpalm_hide[TOUCH_CHANNEL_COUNT];
+-static uint8_t backpalm_lo = 0u;      /* 手掌落点范围(列), 抑制期间只扩不缩 */
+-static uint8_t backpalm_hi = 0u;
+-static uint8_t backpalm_region = 0u;
+ 
+ /* ---- UART 接收: 0xBB + 通道号 + 16bit 小端 ---- */
+ 
+@@ -87,7 +26,7 @@
+ static uint8_t rx_index = 0;
+ static uint8_t rx_data[2];
+ 
+-static void touch_process_byte(uint8_t byte)
++static void touch_process_byte(uint8_t byte, uint32_t now)
+ {
+     switch (rx_state) {
+     case 0:
+@@ -107,8 +46,8 @@
+         rx_data[1] = byte;
+         rx_state = 0;
+         if (rx_index < TOUCH_CHANNEL_COUNT) {
+-            touch_raw[rx_index] = (uint16_t)rx_data[0] | ((uint16_t)rx_data[1] << 8);
+-            raw_valid[rx_index] = true;
++            uint16_t value = (uint16_t)rx_data[0] | ((uint16_t)rx_data[1] << 8);
++            tl_note_sample(&tl, rx_index, value, now);
+         }
+         break;
+     default:
+@@ -119,8 +58,10 @@
+ 
+ static void touch_irq_handler(void)
+ {
++    /* 一帧 128 字节在 115200 下要 11ms, 时间戳取一次就够(单帧内抖动不影响判定) */
++    uint32_t now = to_ms_since_boot(get_absolute_time());
+     while (uart_is_readable(uart0)) {
+-        touch_process_byte((uint8_t)uart_getc(uart0));
++        touch_process_byte((uint8_t)uart_getc(uart0), now);
+     }
+ }
+ 
+@@ -150,576 +91,85 @@
+     sleep_ms(10);
+     gpio_put(PIN_TOUCH_TX, 1);
+ 
+-    baseline_ready = false;
+-    cal_start_ms = 0;
+-    memset(filtered, 0, sizeof(filtered));
+-    memset(hold_peak, 0, sizeof(hold_peak));
+-    memset(active_since, 0, sizeof(active_since));
+-    memset(on_prev, 0, sizeof(on_prev));
+-    memset(rise_ch, 0, sizeof(rise_ch));
+-    rise_cnt = 0;
+-    rise_win_ms = 0;
+-    mass_start_ms = 0;
+-    memset(neg_since, 0, sizeof(neg_since));
+-    backpalm_suppress = 0u;
+-    backpalm_since = 0u;
+-    memset(backpalm_hide, 0, sizeof(backpalm_hide));
+-    backpalm_lo = 0u;
+-    backpalm_hi = 0u;
+-    backpalm_region = 0u;
+     memset(touch_data, 0, sizeof(touch_data));
+-    for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-        raw_valid[i] = false;
+-    }
+     rx_state = 0;
++    tl_reset(&tl, to_ms_since_boot(get_absolute_time()));
+ 
+     touch_init();
+ }
+ 
+-/* 背面手掌抑制范围: bit=1 的通道允许被隐藏; 默认全部.
+- * 6K 模式下上排(偶通道)是鼠标摇杆, 传 0xAAAAAAAA 只允许隐藏下排键通道. */
++void touch_update(void)
++{
++    uint32_t now = to_ms_since_boot(get_absolute_time());
++
++    /* fresh 是 IRQ 里置位的; 取走它必须原子, 否则会漏掉同一瞬间到达的那一路,
++     * 那一帧就永远收不齐. 临界区只有几条指令, 不会丢 UART 数据(有 32 字节 FIFO). */
++    uint32_t save = save_and_disable_interrupts();
++    bool due = tl_frame_due(&tl, now);
++    restore_interrupts(save);
++
++    if (!due) {
++        return;
++    }
++
++    tl_evaluate(&tl, now);
++
++    if (!tl_ready(&tl)) {
++        return;   /* 还在 400ms 校准窗口里, 对外一律不亮 */
++    }
++    for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
++        touch_data[i] = tl_value(&tl, i);
++    }
++}
++
+ void touch_backpalm_scope(uint32_t mask)
+ {
+-    backpalm_scope = mask;
++    tl_set_backpalm_scope(&tl, mask);
+ }
+ 
+-static bool touch_instant_raw(uint8_t channel)
++bool touch_emit(uint8_t channel)
+ {
+-    if (!baseline_ready || channel >= TOUCH_CHANNEL_COUNT) {
+-        return false;
+-    }
+-    int32_t diff = (int32_t)touch_raw[channel] - (int32_t)baseline[channel];
+-    if (diff < 0) {
+-        diff = -diff;
+-    }
+-    uint32_t noise = noise_floor[channel];
+-    if (noise > TOUCH_NOISE_FLOOR_CAP) {
+-        noise = TOUCH_NOISE_FLOOR_CAP;
+-    }
+-    if (diff <= (int32_t)noise) {
+-        return false;
+-    }
+-    return ((uint32_t)(diff - (int32_t)noise) >> 5) > TOUCH_FAST_THRESHOLD;
++    return tl_emit(&tl, channel);
+ }
+ 
+ bool touch_instant(uint8_t channel)
+ {
+-    if (channel >= TOUCH_CHANNEL_COUNT || backpalm_hide[channel]) {
+-        return false;
+-    }
+-    return touch_instant_raw(channel);
++    return tl_emit(&tl, channel);
+ }
+ 
+-static uint16_t touch_strength_raw(uint8_t channel)
++bool touch_active(uint8_t channel)
+ {
+-    if (!baseline_ready || channel >= TOUCH_CHANNEL_COUNT) {
+-        return 0;
+-    }
+-    int32_t diff = (int32_t)touch_raw[channel] - (int32_t)baseline[channel];
+-    if (diff < 0) {
+-        diff = -diff;
+-    }
+-    uint32_t noise = noise_floor[channel];
+-    if (noise > TOUCH_NOISE_FLOOR_CAP) {
+-        noise = TOUCH_NOISE_FLOOR_CAP;
+-    }
+-    if (diff <= (int32_t)noise) {
+-        return 0;
+-    }
+-    uint32_t value = (uint32_t)(diff - (int32_t)noise) >> 5;
+-    return value > 255u ? 255u : (uint16_t)value;
++    return tl_emit(&tl, channel);
+ }
+ 
+ uint16_t touch_strength(uint8_t channel)
+ {
+-    if (channel >= TOUCH_CHANNEL_COUNT || backpalm_hide[channel]) {
+-        return 0;
+-    }
+-    return touch_strength_raw(channel);
++    return tl_strength(&tl, channel);
+ }
+ 
+-bool touch_active(uint8_t channel)
+-{
+-    if (channel >= TOUCH_CHANNEL_COUNT || backpalm_hide[channel]) {
+-        return false;
+-    }
+-    return (touch_data[channel] > TOUCH_FILTER_THRESHOLD) || touch_instant_raw(channel);
+-}
+-
+-/* ---- 背面手掌抑制判定 ----
+- * 在异常保护之后调用: 统计"弱活动"(有信号但强度 <= WEAK_MAX)的通道.
+- * 进入: >= 6 路弱活动, 且其中存在 >= 3 个连续"整列"(该列上下两排都弱活动),
+- *       该形态持续 >= 100ms.  (背面手掌落在相邻几列上, 是唯一的这种形态)
+- * 保持: 弱活动通道数 >= 4, 低于立即解除.
+- * 隐藏: 手掌落点那一段列里的弱通道; 落点范围外的输入与强度超限的真实按压, 不动. */
+-static void touch_backpalm_task(uint32_t now)
+-{
+-    uint8_t weak_on[TOUCH_CHANNEL_COUNT];
+-    uint8_t col_any[TOUCH_COL_COUNT];
+-    uint8_t col_full[TOUCH_COL_COUNT];
+-    unsigned weak_count = 0;
+-    unsigned run, best_run, best_end;
+-    unsigned any_run, any_end;
+-    unsigned lo, hi;
+-    unsigned i;
+-
+-    for (i = 0; i < TOUCH_COL_COUNT; ++i) {
+-        col_any[i] = 0u;
+-        col_full[i] = 0u;
+-    }
+-    for (i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-        bool active = (touch_data[i] > TOUCH_FILTER_THRESHOLD) || touch_instant_raw((uint8_t)i);
+-        weak_on[i] = (active && touch_strength_raw((uint8_t)i) <= TOUCH_BACKPALM_WEAK_MAX) ? 1u : 0u;
+-        if (weak_on[i]) {
+-            weak_count++;
+-            col_any[(31u - i) / 2u] = 1u;
+-        }
+-    }
+-    for (i = 0; i < TOUCH_COL_COUNT; ++i) {
+-        if (weak_on[30u - 2u * i] && weak_on[31u - 2u * i]) {
+-            col_full[i] = 1u;
+-        }
+-    }
+-
+-    best_run = 0;
+-    best_end = 0;
+-    run = 0;
+-    for (i = 0; i < TOUCH_COL_COUNT; ++i) {
+-        if (col_full[i]) {
+-            run++;
+-            if (run > best_run) {
+-                best_run = run;
+-                best_end = i;
+-            }
+-        } else {
+-            run = 0;
+-        }
+-    }
+-
+-    if (!backpalm_suppress) {
+-        if (weak_count >= TOUCH_BACKPALM_ENTER_CH && best_run >= TOUCH_BACKPALM_ENTER_COLS) {
+-            if (backpalm_since == 0u) {
+-                backpalm_since = now ? now : 1u;
+-            } else if ((now - backpalm_since) >= TOUCH_BACKPALM_ENTER_MS) {
+-                backpalm_suppress = 1u;
+-            }
+-        } else {
+-            backpalm_since = 0u;
+-        }
+-    } else if (weak_count < TOUCH_BACKPALM_KEEP_CH) {
+-        backpalm_suppress = 0u;
+-        backpalm_since = 0u;
+-    }
+-
+-    for (i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-        backpalm_hide[i] = 0u;
+-    }
+-    if (!backpalm_suppress) {
+-        backpalm_region = 0u;
+-        return;
+-    }
+-
+-    /* 手掌落点范围 = 最长整列段 + 两侧相邻的弱活动列.
+-     * 手掌轻微起伏时某一列会短暂掉下阈值(实测 8.3s), 所以本轮抑制期间
+-     * 范围只扩不缩, 解除时清空; 这样边缘列不会漏出去. */
+-    {
+-        bool has_blob = false;
+-        lo = 0;
+-        hi = 0;
+-        if (best_run > 0u) {
+-            lo = best_end + 1u - best_run;
+-            hi = best_end;
+-            has_blob = true;
+-        } else {
+-            any_run = 0;
+-            any_end = 0;
+-            run = 0;
+-            for (i = 0; i < TOUCH_COL_COUNT; ++i) {
+-                if (col_any[i]) {
+-                    run++;
+-                    if (run > any_run) {
+-                        any_run = run;
+-                        any_end = i;
+-                    }
+-                } else {
+-                    run = 0;
+-                }
+-            }
+-            if (any_run > 0u) {
+-                lo = any_end + 1u - any_run;
+-                hi = any_end;
+-                has_blob = true;
+-            }
+-        }
+-        if (has_blob) {
+-            while (lo > 0u && col_any[lo - 1u]) {
+-                lo--;
+-            }
+-            while (hi + 1u < TOUCH_COL_COUNT && col_any[hi + 1u]) {
+-                hi++;
+-            }
+-            if (!backpalm_region) {
+-                backpalm_lo = (uint8_t)lo;
+-                backpalm_hi = (uint8_t)hi;
+-                backpalm_region = 1u;
+-            } else {
+-                if (lo < backpalm_lo) backpalm_lo = (uint8_t)lo;
+-                if (hi > backpalm_hi) backpalm_hi = (uint8_t)hi;
+-            }
+-        }
+-    }
+-    if (!backpalm_region) {
+-        return;
+-    }
+-
+-    for (i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-        unsigned col;
+-        if (!weak_on[i]) {
+-            continue;
+-        }
+-        if ((backpalm_scope & (1u << i)) == 0u) {
+-            continue;
+-        }
+-        col = (31u - i) / 2u;
+-        if (col < backpalm_lo || col > backpalm_hi) {
+-            continue;
+-        }
+-        backpalm_hide[i] = 1u;
+-    }
+-}
+-
+-static int32_t touch_median(const int32_t *values, unsigned count)
+-{
+-    int32_t work[TOUCH_CHANNEL_COUNT];
+-    for (unsigned i = 0; i < count; ++i) {
+-        work[i] = values[i];
+-    }
+-    for (unsigned i = 1; i < count; ++i) {
+-        int32_t key = work[i];
+-        unsigned j = i;
+-        while (j > 0u && work[j - 1u] > key) {
+-            work[j] = work[j - 1u];
+-            --j;
+-        }
+-        work[j] = key;
+-    }
+-    return (work[count / 2u - 1u] + work[count / 2u]) / 2;
+-}
+-
+-static bool touch_env_evidence(const int32_t *rest, unsigned n)
+-{
+-    if (n < 4u) {
+-        return false;
+-    }
+-    int32_t med = touch_median(rest, n);
+-    if (med < 0) {
+-        med = -med;
+-    }
+-    if (med < (int32_t)TOUCH_COMMON_JUMP_MIN) {
+-        return false;
+-    }
+-    int32_t lo = rest[0];
+-    int32_t hi = rest[0];
+-    for (unsigned k = 1u; k < n; ++k) {
+-        if (rest[k] < lo) lo = rest[k];
+-        if (rest[k] > hi) hi = rest[k];
+-    }
+-    return (uint32_t)(hi - lo) <= TOUCH_ENV_AGREE_BAND;
+-}
+-
+-void touch_update(void)
+-{
+-    bool all_valid = true;
+-    for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-        if (!raw_valid[i]) {
+-            all_valid = false;
+-            break;
+-        }
+-    }
+-    if (!all_valid) {
+-        return;
+-    }
+-
+-    uint32_t now = to_ms_since_boot(get_absolute_time());
+-
+-    if (!baseline_ready) {
+-        /* 开机 400ms 采样: 均值 = 基线, 峰峰值*2+16 = 底噪 */
+-        if (cal_start_ms == 0) {
+-            cal_start_ms = now;
+-            for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-                cal_min[i] = 0xFFFFu;
+-                cal_max[i] = 0;
+-                cal_sum[i] = 0;
+-                cal_count[i] = 0;
+-            }
+-        }
+-        for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-            uint16_t value = touch_raw[i];
+-            if (value < cal_min[i]) {
+-                cal_min[i] = value;
+-            }
+-            if (value > cal_max[i]) {
+-                cal_max[i] = value;
+-            }
+-            cal_sum[i] += value;
+-            if (cal_count[i] < 0xFFFFu) {
+-                cal_count[i]++;
+-            }
+-        }
+-        if (now - cal_start_ms < TOUCH_CALIBRATION_MS) {
+-            return;
+-        }
+-        for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-            baseline[i] = (uint16_t)(cal_sum[i] / (cal_count[i] ? cal_count[i] : 1u));
+-            noise_floor[i] = (uint16_t)((uint16_t)(cal_max[i] - cal_min[i]) * 2u + 16u);
+-            filtered[i] = 0;
+-            touch_data[i] = 0;
+-            hold_peak[i] = 0;
+-            active_since[i] = 0;
+-        }
+-        mass_start_ms = 0;
+-        baseline_ready = true;
+-        return;
+-    }
+-
+-    /* ---- 共模漂移补偿: 拿起/放下、换桌子 ---- */
+-    int32_t diff_signed[TOUCH_CHANNEL_COUNT];
+-    for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-        diff_signed[i] = (int32_t)touch_raw[i] - (int32_t)baseline[i];
+-    }
+-    int32_t common = touch_median(diff_signed, TOUCH_CHANNEL_COUNT);
+-    if (common >= (int32_t)TOUCH_COMMON_JUMP_MIN ||
+-        common <= -(int32_t)TOUCH_COMMON_JUMP_MIN) {
+-        unsigned agree = 0;
+-        for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-            int32_t dev = diff_signed[i] - common;
+-            if (dev < 0) {
+-                dev = -dev;
+-            }
+-            if ((uint32_t)dev <= (uint32_t)noise_floor[i] + TOUCH_COMMON_AGREE_BAND) {
+-                agree++;
+-            }
+-        }
+-        if (agree >= TOUCH_COMMON_AGREE_MIN) {
+-            for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-                int32_t dev = diff_signed[i] - common;
+-                if (dev < 0) {
+-                    dev = -dev;
+-                }
+-                if ((uint32_t)dev > (uint32_t)noise_floor[i] + TOUCH_COMMON_AGREE_BAND) {
+-                    continue;   /* 与漂移不同向的通道(没被带偏的)不动 */
+-                }
+-                int32_t next = (int32_t)baseline[i] + common;
+-                if (next < 0) {
+-                    next = 0;
+-                }
+-                if (next > 0xFFFF) {
+-                    next = 0xFFFF;
+-                }
+-                baseline[i] = (uint16_t)next;
+-                filtered[i] = 0;
+-                hold_peak[i] = 0;
+-                active_since[i] = 0;
+-            }
+-            mass_start_ms = 0;
+-        }
+-    }
+-
+-    /* ---- 基线悬挂兜底: 环境事件重定后漂移回落 ----
+-     * 真实手指不会让 raw 长时间低于基线数千计数; 出现持续大负偏差
+-     * 只可能是基线被抬高后没有回落. 持续 1.8s 直接把基线拉回当前值,
+-     * 防止"拿起放下一次之后某个区域永久粘住". */
+-    for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-        int32_t hang = (int32_t)baseline[i] - (int32_t)touch_raw[i];
+-        if (hang >= (int32_t)TOUCH_NEG_HANG_MIN) {
+-            if (neg_since[i] == 0u) {
+-                neg_since[i] = now ? now : 1u;
+-            } else if ((now - neg_since[i]) >= TOUCH_NEG_HANG_MS) {
+-                baseline[i] = touch_raw[i];
+-                filtered[i] = 0;
+-                touch_data[i] = 0;
+-                active_since[i] = 0;
+-                hold_peak[i] = 0;
+-                neg_since[i] = 0;
+-            }
+-        } else {
+-            neg_since[i] = 0u;
+-        }
+-    }
+-
+-    for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-        int32_t diff = (int32_t)touch_raw[i] - (int32_t)baseline[i];
+-        int32_t abs_diff = diff < 0 ? -diff : diff;
+-
+-        uint32_t output = 0;
+-        if (abs_diff > (int32_t)noise_floor[i]) {
+-            output = (uint32_t)(abs_diff - (int32_t)noise_floor[i]) >> 5;
+-            if (output > 255u) {
+-                output = 255u;
+-            }
+-        }
+-
+-        filtered[i] = (uint8_t)((filtered[i] * 3u + output) / 4u);
+-        touch_data[i] = filtered[i];
+-
+-        /* 没有触摸时基线缓慢跟随, 温度漂移不会让通道自己亮 */
+-        if (abs_diff < (int32_t)noise_floor[i]) {
+-            baseline[i] = (uint16_t)((int32_t)baseline[i] +
+-                                     ((int32_t)touch_raw[i] - (int32_t)baseline[i]) / 64);
+-        }
+-    }
+-
+-    /* ---- 异常保护: 整板事件 + 若信号长按 ----
+-     * 原则: 真手指按住(强信号)绝不屏蔽. 只有从按下到判断时一直是若信号的
+-     * 长时间按下, 才判为基线漂移顶起来的假按下: 直接重定该通道基线
+-     * (不是按时间屏蔽), 既立刻归零又真正解决问题. */
+-    unsigned active_count = 0;
+-    uint8_t rose[TOUCH_CHANNEL_COUNT];
+-    for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-        bool on = (touch_data[i] > TOUCH_FILTER_THRESHOLD) || touch_instant_raw(i);
+-        rose[i] = (on && !on_prev[i]) ? 1u : 0u;
+-        on_prev[i] = on ? 1u : 0u;
+-        if (on) {
+-            if (active_since[i] == 0u) {
+-                active_since[i] = now ? now : 1u;
+-                hold_peak[i] = 0;
+-            }
+-            if (touch_data[i] > hold_peak[i]) {
+-                hold_peak[i] = touch_data[i];
+-            }
+-
+-            uint32_t held = now - active_since[i];
+-
+-            if (held >= TOUCH_LATCH_WEAK_MS && hold_peak[i] <= TOUCH_LATCH_WEAK_LEVEL) {
+-                /* 若信号长按: 基线被漂移顶住, 重定该通道基线 */
+-                baseline[i] = touch_raw[i];
+-                filtered[i] = 0;
+-                touch_data[i] = 0;
+-                active_since[i] = 0;
+-                hold_peak[i] = 0;
+-                continue;
+-            }
+-
+-            if (held >= TOUCH_STUCK_HARD_MS) {
+-                /* 硬上限: 不管强弱, 单通道连续挂这么久一定是异常 */
+-                baseline[i] = touch_raw[i];
+-                filtered[i] = 0;
+-                touch_data[i] = 0;
+-                active_since[i] = 0;
+-                hold_peak[i] = 0;
+-                continue;
+-            }
+-
+-            active_count++;
+-        } else {
+-            active_since[i] = 0u;
+-            hold_peak[i] = 0;
+-        }
+-    }
+-
+-    /* 短时间内 >=12 路同时新触发: 手人做不到, 是环境事件 ->
+-     * 直接把这些通道的基线重定为当前值(相当于当场消除假触发) */
+-    {
+-        bool any_rise = false;
+-        for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-            if (rose[i]) {
+-                any_rise = true;
+-                break;
+-            }
+-        }
+-        if ((now - rise_win_ms) >= TOUCH_MASS_RISE_MS) {
+-            rise_win_ms = now;
+-            rise_cnt = 0;
+-            memset(rise_ch, 0, sizeof(rise_ch));
+-        }
+-        if (any_rise) {
+-            for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-                if (rose[i] && !rise_ch[i]) {
+-                    rise_ch[i] = 1u;
+-                    if (rise_cnt < 255u) rise_cnt++;
+-                }
+-            }
+-            if (rise_cnt >= TOUCH_MASS_RISE_COUNT) {
+-                /* 多路同时新升起: 手指/手掌拍键也会这样, 绝不能只看数量.
+-                 * 只有"未参与通道整体一致地也在漂移"才按环境事件处理,
+-                 * 否则保留正常输出(手掌拍键不允许被误清掉). */
+-                int32_t rest[TOUCH_CHANNEL_COUNT];
+-                unsigned n = 0;
+-                for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-                    if (!rise_ch[i]) {
+-                        rest[n++] = (int32_t)touch_raw[i] - (int32_t)baseline[i];
+-                    }
+-                }
+-                if (touch_env_evidence(rest, n)) {
+-                    for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-                        if (rise_ch[i]) {
+-                            baseline[i] = touch_raw[i];
+-                            filtered[i] = 0;
+-                            touch_data[i] = 0;
+-                            active_since[i] = 0;
+-                            hold_peak[i] = 0;
+-                            rise_ch[i] = 0;
+-                        }
+-                    }
+-                    rise_cnt = 0;
+-                    rise_win_ms = now;
+-                } else {
+-                    rise_cnt = 0;   /* 判定为真实多点按压, 不清理 */
+-                    memset(rise_ch, 0, sizeof(rise_ch));
+-                }
+-            }
+-        }
+-    }
+-
+-    if (active_count >= TOUCH_MASS_ACTIVE_COUNT) {
+-        if (mass_start_ms == 0u) {
+-            mass_start_ms = now ? now : 1u;
+-        } else if ((now - mass_start_ms) >= TOUCH_MASS_ACTIVE_MS) {
+-            /* 大量通道同时长时间活动: 手指/手掌多点按压也会这样, 不能只看数量.
+-             * 只有"未参与通道整体一致地也在漂移"才按环境事件处理. */
+-            int32_t rest[TOUCH_CHANNEL_COUNT];
+-            unsigned n = 0;
+-            for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-                if (!on_prev[i]) {
+-                    rest[n++] = (int32_t)touch_raw[i] - (int32_t)baseline[i];
+-                }
+-            }
+-            if (touch_env_evidence(rest, n)) {
+-                for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-                    baseline[i] = touch_raw[i];
+-                    filtered[i] = 0;
+-                    touch_data[i] = 0;
+-                    active_since[i] = 0;
+-                    hold_peak[i] = 0;
+-                }
+-                mass_start_ms = 0;
+-            }
+-        }
+-    } else {
+-        mass_start_ms = 0;
+-    }
+-
+-    touch_backpalm_task(now);
+-
+-    for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-        if (backpalm_hide[i]) {
+-            touch_data[i] = 0u;
+-        }
+-    }
+-}
+-
+-
+-/* ---- 调试输出(0xBB): 32 路原始值 + 32 路基线(各 16bit 小端, 共 128 字节) ----
+- * 用于区分"正面手指"与"背面手掌": 两者的 |raw-baseline| 幅度与通道分布完全不同. */
++/* 调试输出(0xBB): 32 路原始值 + 32 路基线(各 16bit 小端, 共 128 字节)
++ * 格式与旧固件完全一致, 抓数工具不用改. */
+ void touch_debug_raw(uint8_t out[128])
+ {
+     unsigned p = 0;
+     for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-        out[p++] = (uint8_t)(touch_raw[i] & 0xFFu);
+-        out[p++] = (uint8_t)(touch_raw[i] >> 8);
++        uint16_t v = tl_raw(&tl, (uint8_t)i);
++        out[p++] = (uint8_t)(v & 0xFFu);
++        out[p++] = (uint8_t)(v >> 8);
+     }
+     for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+-        out[p++] = (uint8_t)(baseline[i] & 0xFFu);
+-        out[p++] = (uint8_t)(baseline[i] >> 8);
++        uint16_t v = tl_baseline(&tl, (uint8_t)i);
++        out[p++] = (uint8_t)(v & 0xFFu);
++        out[p++] = (uint8_t)(v >> 8);
+     }
+ }
++
++touch_stats_t touch_stats(void)
++{
++    touch_stats_t s;
++    s.frames = tl.frames;
++    s.dt_ms = tl.dt_ms;
++    s.timeouts = tl.timeouts;
++    s.polarity = tl_polarity(&tl);
++    return s;
++}

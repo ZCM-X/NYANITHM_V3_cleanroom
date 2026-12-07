@@ -1,0 +1,179 @@
+--- a/src/modes.c
++++ b/src/modes.c
+@@ -1,3 +1,14 @@
++/* modes.c —— 键位 / 6K 鼠标 / 灯效
++ *
++ * 相对旧固件的改动只有三处, 全在"输出端":
++ *   1) 判定统一走 touch_emit() —— 帧锁 + 迟滞 + 保持后的结果;
++ *   2) HID 层加"最小驻留": 一个键一旦发出去至少按住 NYAN_HID_MIN_HOLD_MS,
++ *      松手最多延后这么久. 解决两个真实丢键场景:
++ *        a) 按下和松开落在同一个 USB 轮询间隔里 -> 只有最后一次状态被发出去,
++ *           这一次按击对游戏等于不存在(短滑/快滑就是这样掉的);
++ *        b) 游戏对过短的按键有最小判定长度, 1 帧按击直接被吞.
++ *   3) 6K 鼠标按键同样走 touch_emit.
++ */
+ #include "modes.h"
+ 
+ #include <string.h>
+@@ -9,6 +20,7 @@
+ #include "hid.h"
+ #include "lamp.h"
+ #include "leds.h"
++#include "nyan_tune.h"
+ #include "pico/time.h"
+ #include "touch.h"
+ 
+@@ -19,6 +31,39 @@
+ 
+ /* 6K 每个键占两列(下排): 列 1-2 / 3-4 / 5-6 / 9-10 / 11-12 / 13-14 */
+ static const uint8_t k6k_first_col[6] = {1u, 3u, 5u, 9u, 11u, 13u};
++
++/* ---------- HID 最小驻留 ---------- */
++
++#define KBD_KEY_SLOTS    (0x65u - 0x04u + 1u)
++
++static bool     key_held[KBD_KEY_SLOTS];
++static uint32_t key_on_ms[KBD_KEY_SLOTS];
++
++static void key_apply(uint8_t usage, bool want, uint32_t now)
++{
++    if (usage < 0x04u || usage > 0x65u) {
++        return;
++    }
++    uint8_t slot = (uint8_t)(usage - 0x04u);
++
++    if (want) {
++        if (!key_held[slot]) {
++            key_held[slot] = true;
++            key_on_ms[slot] = now;
++        }
++        hid_kbd_add(usage);
++        return;
++    }
++
++    if (!key_held[slot]) {
++        return;
++    }
++    if ((now - key_on_ms[slot]) >= NYAN_HID_MIN_HOLD_MS) {
++        key_held[slot] = false;
++        return;                      /* 到点了, 真的松手 */
++    }
++    hid_kbd_add(usage);              /* 还没到最小驻留: 继续按住 */
++}
+ 
+ /* ---------- 6K 鼠标参数 ---------- */
+ #define MOUSE_TICK_MS            5
+@@ -88,51 +133,44 @@
+ {
+     const nyan_config_t *cfg = config_get();
+     bool reverse = (cfg->cfg1 & CFG1_REVERSE_TOUCH) != 0;
++    uint32_t now = to_ms_since_boot(get_absolute_time());
+ 
+     hid_kbd_begin();
+ 
+     if (cfg->mode == MODE_CHUNITHM) {
+         if (cfg->cfg1 & CFG1_TOUCH_KEYBOARD) {
+             for (unsigned ch = 0; ch < TOUCH_CHANNEL_COUNT; ++ch) {
+-                if (touch_active((uint8_t)ch)) {
+-                    uint8_t index = reverse ? (uint8_t)(31u - ch) : (uint8_t)ch;
+-                    hid_kbd_add((uint8_t)(0x04u + index));
+-                }
++                uint8_t index = reverse ? (uint8_t)(31u - ch) : (uint8_t)ch;
++                key_apply((uint8_t)(0x04u + index), touch_emit((uint8_t)ch), now);
+             }
+         }
+     } else if (cfg->mode == MODE_4K) {
+         for (unsigned i = 0; i < 4; ++i) {
+             bool pressed = false;
+             for (unsigned j = 0; j < 8; ++j) {
+-                if (touch_active((uint8_t)(i * 8u + j))) {
++                if (touch_emit((uint8_t)(i * 8u + j))) {
+                     pressed = true;
+                     break;
+                 }
+             }
+-            if (pressed) {
+-                hid_kbd_add(k4k_usage[i]);
+-            }
++            key_apply(k4k_usage[i], pressed, now);
+         }
+     } else if (cfg->mode == MODE_6K) {
+         for (unsigned i = 0; i < 6; ++i) {
+             bool pressed = false;
+             for (unsigned j = 0; j < 2; ++j) {
+-                if (touch_active(touch_lower_channel(k6k_first_col[i] + j))) {
++                if (touch_emit(touch_lower_channel(k6k_first_col[i] + j))) {
+                     pressed = true;
+                     break;
+                 }
+             }
+-            if (pressed) {
+-                hid_kbd_add(k6k_usage[i]);
+-            }
++            key_apply(k6k_usage[i], pressed, now);
+         }
+     }
+ 
+     if (cfg->cfg1 & CFG1_AIR_KEYBOARD) {
+         for (unsigned i = 0; i < 6; ++i) {
+-            if (air_keys[i]) {
+-                hid_kbd_add((uint8_t)(0x3Cu + i));   /* F3..F8 */
+-            }
++            key_apply((uint8_t)(0x3Cu + i), air_keys[i], now);   /* F3..F8 */
+         }
+     }
+ 
+@@ -189,11 +227,13 @@
+     static int32_t smoothed_x = -1;
+     static int32_t last_sent_x = -1;
+ 
+-    uint8_t left_ch = touch_lower_channel(0);          /* 最左空闲列 */
+-    uint8_t right_ch = touch_lower_channel(TOUCH_COL_COUNT - 1u); /* 最右空闲列 */
+-
+-    mouse_left_held = (touch_strength(left_ch) >= MOUSE_BTN_MIN_STRENGTH) || touch_active(left_ch);
+-    mouse_right_held = (touch_strength(right_ch) >= MOUSE_BTN_MIN_STRENGTH) || touch_active(right_ch);
++    uint8_t left_ch = touch_lower_channel(0);                     /* 最左空闲列 */
++    uint8_t right_ch = touch_lower_channel(TOUCH_COL_COUNT - 1u);  /* 最右空闲列 */
++
++    mouse_left_held = touch_emit(left_ch) ||
++                      (touch_strength(left_ch) >= MOUSE_BTN_MIN_STRENGTH);
++    mouse_right_held = touch_emit(right_ch) ||
++                       (touch_strength(right_ch) >= MOUSE_BTN_MIN_STRENGTH);
+ 
+     uint8_t buttons = 0;
+     if (mouse_left_held) {
+@@ -312,7 +352,7 @@
+         bool pressed = false;
+         for (unsigned j = 0; j < 8; ++j) {
+             unsigned ch = key * 8u + j;
+-            if (touch_active((uint8_t)ch)) {
++            if (touch_emit((uint8_t)ch)) {
+                 pressed = true;
+                 break;
+             }
+@@ -342,7 +382,7 @@
+     for (unsigned key = 0; key < 6; ++key) {
+         bool pressed = false;
+         for (unsigned j = 0; j < 2; ++j) {
+-            if (touch_active(touch_lower_channel(k6k_first_col[key] + j))) {
++            if (touch_emit(touch_lower_channel(k6k_first_col[key] + j))) {
+                 pressed = true;
+                 break;
+             }
+@@ -401,6 +441,7 @@
+     /* 未连接且未启用动态光: 空闲彩虹 attract 灯效(官方 normal 模式同款) */
+     rainbow_task();
+ }
++
+ static void status_led_task(void)
+ {
+     const nyan_config_t *cfg = config_get();
+@@ -434,6 +475,8 @@
+     host_active = false;
+     marquee = false;
+     memset(host_frame, 0, sizeof(host_frame));
++    memset(key_held, 0, sizeof(key_held));
++    memset(key_on_ms, 0, sizeof(key_on_ms));
+     mouse_left_held = false;
+     mouse_right_held = false;
+ }
