@@ -29,8 +29,8 @@ add_executable(nyanithm_v3
 target_include_directories(nyanithm_v3 PRIVATE include ${CMAKE_CURRENT_LIST_DIR})
 
 # A 版(默认): 0xB1 送判定后的 0/128
-# B 版: -DNYAN_CDC_ANALOG=ON -> 送模拟强度 + 40 门限(照 LinneaPro 口径), 用于对比测试
-option(NYAN_CDC_ANALOG "0xB1 送模拟强度(隔壁口径)而不是 0/128" OFF)
+# B 版: -DNYAN_CDC_ANALOG=ON -> 送模拟强度 + 40 门限(照常见做法 口径), 用于对比测试
+option(NYAN_CDC_ANALOG "0xB1 送模拟强度(相邻口径)而不是 0/128" OFF)
 if(NYAN_CDC_ANALOG)
     target_compile_definitions(nyanithm_v3 PRIVATE NYAN_CDC_BINARY=0)
     set_property(TARGET nyanithm_v3 PROPERTY OUTPUT_NAME "nyanithm_v3_B_analog")

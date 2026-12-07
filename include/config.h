@@ -25,10 +25,10 @@
 #define MODE_4K                 1u
 #define MODE_6K                 2u
 
-/* 128 字节配置块布局(v3, 按作者固件 reverse):
+/* 128 字节配置块布局(v3, 按出厂行为):
  *   [0]magic [1]cfgVer [2]hwVer [3]cfg0 [4]cfg1 [5]cfg2 [6]cfg3 [7]mode
  *   [8..9]airMax  [10..11]airMin
- *   [12..23] heightOffset[6]   ← v3 是 6 个(作者固件 #12/#14/#16/#18/#20 之后还有 #22)
+ *   [12..23] heightOffset[6]   ← v3 是 6 个(出厂配置 #12/#14/#16/#18/#20 之后还有 #22)
  *   [24]lightLimit [25]latency [26..126]reserved [127]xor
  * 注意: v2 是 5 个偏移 + 亮度@22, 两者不同! 之前照 v2 改过一次,
  * 结果亮度读成 heightOffset[5] 的低字节 -> 灯全灭且调不回来. */

@@ -785,12 +785,12 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
         bool on = tl->on[i] != 0u;
 
         if (!on) {
-            /* 滑动跟随: 隔壁已经按着, 且本通道不弱于隔壁的 RATIO 关系, 就用低门限起手.
+            /* 滑动跟随: 相邻已经按着, 且本通道不弱于相邻的 RATIO 关系, 就用低门限起手.
              * 这一条专门吃"滑过两列交界那一帧两边各一半"的空档.
              *
              * 关键约束: 佐证必须是**真实按下**(value >= PRESS_VALUE), 不能是被 assist
              * 顶上去的通道. 否则会链式传染 —— 一个弱通道(20)被 assist 点亮, 它又成了
-             * 隔壁的佐证, 20x4 >= 20x3 成立, 整排一起烧起来(实测就是"触摸乱飞").
+             * 相邻的佐证, 20x4 >= 20x3 成立, 整排一起烧起来(实测就是"触摸乱飞").
              * 加上这个约束, 链条最多走一跳, 不会失控. */
             uint8_t pth = (uint8_t)NYAN_PRESS_VALUE;
             uint8_t nb_best = 0u;
@@ -807,7 +807,7 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
                 (uint32_t)va * NYAN_SLIDE_ASSIST_RATIO >=
                     (uint32_t)nb_best * (NYAN_SLIDE_ASSIST_RATIO - 1u)) {
                 pth = (uint8_t)NYAN_SLIDE_ASSIST_VALUE;
-                assist = true;   /* 隔壁已经真按着, 不用再等确认帧 */
+                assist = true;   /* 相邻已经真按着, 不用再等确认帧 */
             }
             if (va >= NYAN_FAST_VALUE || assist) {
                 tl->on[i] = 1u;
@@ -831,7 +831,7 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
                 tl->arm_cnt[i] = 0u;
             }
         } else {
-            /* 隔壁(同列另一排 / 相邻同排)正压着 -> 松开门限再降一档.
+            /* 相邻(同列另一排 / 相邻同排)正压着 -> 松开门限再降一档.
              * 滑动经过两列交界时电荷被平分, 单列必然塌一下, 这一档就是拿来吃这口的. */
             bool neigh = false;
             unsigned nb[3];

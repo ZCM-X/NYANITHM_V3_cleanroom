@@ -1,8 +1,8 @@
-/* config.c —— 128 字节配置块, 布局与存储位置完全对齐作者固件(v2/v3 同款)
+/* config.c —— 128 字节配置块, 布局与存储位置与出厂配置一致
  *
  * 之前净室版有两处硬伤, 直接导致"AIR 乱、灯不对劲":
  *   1) 字段偏移错位: 净室版按 6 个 heightOffset + lightLimit@24 解析,
- *      而作者固件是 5 个 heightOffset + lightLimit@22 + latency@23.
+ *      而出厂配置是 5 个 heightOffset + lightLimit@22 + latency@23.
  *      => 读进来的是错位的垃圾: AIR 偏移全错、灯亮度读成 0.
  *   2) 存储位置不同: 净室版写 0x101FC000/32 槽, 原厂写最后 4KB(0x101FF000)/16 页.
  *      => 自己的固件永远看不到机器上已有的 airMin/airMax, 一直跑默认 50/400.
@@ -44,8 +44,7 @@ static bool raw_valid(const uint8_t raw[CONFIG_SIZE])
     return x == raw[CONFIG_SIZE - 1u];
 }
 
-/* 偏移 12..23 = heightOffset[0..5] (v3 是 6 路! 作者固件里 #12 #14 #16 #18 #20 之后
- * 还有一条 ldrh #22 = 第 6 个偏移), 24 = lightLimit, 25 = latency.
+/* 偏移 12..23 = heightOffset[0..5] (v3 是 6 路! 出厂配置里 12..23 是 6 个 16bit 值), 24 = lightLimit, 25 = latency.
  * 之前按 v2 的"5 偏移 + 亮度@22"改过一次, 结果是亮度读成了 heightOffset[5] 的低字节
  * (通常 0) -> 灯全灭, 而配置软件写 raw[24] 又读不到 -> 调不回来. */
 static void raw_unpack(const uint8_t raw[CONFIG_SIZE], nyan_config_t *cfg)

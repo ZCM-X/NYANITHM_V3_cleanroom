@@ -40,7 +40,7 @@
 -#define AIR_REVIVE_COOLDOWN_MS   8000u   /* 两次重初始化之间的最小间隔 */
 -#define AIR_REVIVE_MAX_TRIES     3u      /* 每次开机最多重初始化几次(死硬件不要反复试) */
 -
--/* 游戏官机的 6 束 -> 高度阶梯(来自游戏本体的判定逆向) */
+-/* 游戏官机的 6 束 -> 高度阶梯(来自游戏本体的判定核对) */
 -#define AIR_GAME_STEPS           11
 -static const int16_t kGameH[AIR_GAME_STEPS] =
 -    { 75, 95, 110, 120, 130, 140, 150, 160, 170, 185, 205 };

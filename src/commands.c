@@ -1,6 +1,6 @@
 ﻿/* commands.c —— CDC 命令 (0xAF ~ 0xBD)
  *
- * AIR 标定(原 0xBC)已删除 —— 那是净室版自己加的废案, 与作者固件无关.
+ * AIR 标定(原 0xBC)已删除 —— 那是净室版自己加的废案, 与本固件无关.
  * 现在保留: 0xAF API / 0xB0 检测 / 0xB1 输入 / 0xB2 灯帧 / 0xB3~0xB6 配置 /
  *          0xB7 进 BOOTSEL / 0xB8 触摸复位 / 0xB9 跑马灯 / 0xBA AIR 调试 /
  *          0xBB 触摸原始值 / 0xBD 触摸统计
@@ -92,7 +92,7 @@ static void execute(uint8_t command)
             report[i] = touch_emit((uint8_t)i) ? (uint8_t)NYAN_CDC_PRESS_VALUE : 0u;
         }
 #else
-        /* 模拟量口径(照 LinneaPro: 送强度, <=39 清 0) */
+        /* 模拟量口径: 送强度, <= 39 清 0 */
         memcpy(report, touch_data, 32u);
         for (unsigned i = 0; i < 32u; ++i) {
             if (report[i] <= (uint8_t)NYAN_CDC_ANALOG_GATE) {
