@@ -349,13 +349,14 @@
 #define NYAN_REBOOT_HOTKEY_MAX_CH 10u
 
 /* =====================================================================
- * 12) 固件标识(测试号)
+ * 12) 固件标识(版本/构建号)
  * =====================================================================
- * 改这里 = 改测试号。它会:
- *   1) 编进固件 —— 上位机发 0xBE 读回 12 字节 ASCII, 测试的人能自报版本
- *   2) 出现在输出文件名里(见 CMakeLists 的 OUTPUT_NAME / dist 里的文件名)
- * 每发一版测试固件就 +1, 并在 docs/04_测试版本.md 记一行改了什么。 */
-#define NYAN_FW_TAG            "beta_202612082120"
-#define NYAN_FW_ID             "NYAN-V3 " NYAN_FW_TAG
+ * NYAN_FW_EDITION: 版本来源标识(社区版)。文件名和 0xBE 回包里都会带上,
+ *                  用来跟其它来源的固件区分开。
+ * NYAN_FW_TAG:     测试号/构建时间(由 build.ps1 自动写成 beta_yyyyMMddHHmm)。
+ * 上位机发 0xBE 读回 32 字节 ASCII, 例如 "NYAN-V3 community beta_202612082120"。 */
+#define NYAN_FW_EDITION        "community"
+#define NYAN_FW_TAG            "beta_202612082126"
+#define NYAN_FW_ID             "NYAN-V3 " NYAN_FW_EDITION " " NYAN_FW_TAG
 
 #endif /* NYAN_TUNE_H */
