@@ -1,4 +1,4 @@
-﻿/* commands.c —— CDC 命令 (0xAF ~ 0xBD)
+/* commands.c —— CDC 命令 (0xAF ~ 0xBD)
  *
  * AIR 标定(原 0xBC)已删除 —— 那是净室版自己加的废案, 与本固件无关.
  * 现在保留: 0xAF API / 0xB0 检测 / 0xB1 输入 / 0xB2 灯帧 / 0xB3~0xB6 配置 /
@@ -93,12 +93,21 @@ static void execute(uint8_t command)
             report[i] = touch_emit((uint8_t)i) ? (uint8_t)NYAN_CDC_PRESS_VALUE : 0u;
         }
 #else
-        /* 模拟量口径: 送强度, <= 39 清 0 */
-        memcpy(report, touch_data, 32u);
+        /* 模拟量口径(默认):
+         *   判定为按下 -> 报强度, 但**至少 NYAN_CDC_ANALOG_FLOOR(96)**
+         *   没判定按下 -> 报 0
+         * 为什么要那个地板: 老固件报的是 0/128, 游戏侧阈值设 60 照样能过.
+         * 只报模拟强度时, 轻按只有 46~59, 阈值 60 就会"打不上".
+         * 加地板以后, 游戏侧阈值只要 <=96 都等价, 手感不再被阈值绑架;
+         * 强按仍然能报 100~254, 力度信息还在. 蹭/靠近因为没判定按下, 一律报 0. */
         for (unsigned i = 0; i < 32u; ++i) {
-            if (report[i] <= (uint8_t)NYAN_CDC_ANALOG_GATE) {
+            if (!touch_emit((uint8_t)i)) {
                 report[i] = 0u;
+                continue;
             }
+            uint8_t v = touch_data[i];
+            report[i] = (v > (uint8_t)NYAN_CDC_ANALOG_FLOOR) ? v
+                                                             : (uint8_t)NYAN_CDC_ANALOG_FLOOR;
         }
 #endif
         report[32] = air_bitmap();

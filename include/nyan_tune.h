@@ -264,8 +264,13 @@
 /* NYAN_CDC_BINARY = 0 时(模拟量口径)的噪声门: 低于等于此值直接送 0.
  * 这个 39 是游戏模式下的常用噪声门(`<= 39` 直接送 0),
  * 照抄它的口径, 用来和 A 版(0/128)做同一次上机的对比. */
-#ifndef NYAN_CDC_ANALOG_GATE
-#define NYAN_CDC_ANALOG_GATE    39u
+/* 默认口径(上方 NYAN_CDC_BINARY = 0): 送模拟强度, 但**判定为按下时至少给到地板**.
+ * 为什么需要地板: 老固件送 0/128, 游戏侧阈值设 60 照样过; 只送模拟强度时,
+ * 轻按只有 46~59, 阈值 60 就会"打不上". 有了地板, 游戏侧阈值只要 <= 地板都等价,
+ * 手感不再被阈值绑架; 强按仍能报 100~254, 力度信息还在.
+ * 没判定按下的通道一律报 0 —— 蹭/靠近不会漏给游戏. */
+#ifndef NYAN_CDC_ANALOG_FLOOR
+#define NYAN_CDC_ANALOG_FLOOR   96u
 #endif
 /* 混合口径(-DNYAN_CDC_HYBRID=ON, 推荐): 按下时报"真实强度", 松开报 0.
  *   没按下        -> 0
@@ -362,7 +367,7 @@
  * NYAN_FW_TAG:     测试号/构建时间(由 build.ps1 自动写成 beta_yyyyMMddHHmm)。
  * 上位机发 0xBE 读回 32 字节 ASCII, 例如 "NYAN-V3 community beta_202612082120"。 */
 #define NYAN_FW_EDITION        "community"
-#define NYAN_FW_TAG            "beta_202612082150"
+#define NYAN_FW_TAG            "beta_202612090739"
 #define NYAN_FW_ID             "NYAN-V3 " NYAN_FW_EDITION " " NYAN_FW_TAG
 
 #endif /* NYAN_TUNE_H */
