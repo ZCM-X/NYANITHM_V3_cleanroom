@@ -199,15 +199,19 @@ void tl_note_sample(tl_t *tl, uint8_t ch, uint16_t raw, uint32_t now_ms)
 
 bool tl_frame_due(tl_t *tl, uint32_t now_ms)
 {
+    if (tl->last_any_ms == 0u) {
+        return false;
+    }
+    /* 完整帧到齐: 立刻判(最理想的情况) */
     if (tl->fresh == 0xFFFFFFFFu) {
         tl->fresh = 0u;
         return true;
     }
-    /* 收不齐: 最后一路数据过了 NYAN_FRAME_MAX_DT_MS 就用手上的判一次 */
-    if (tl->last_any_ms != 0u &&
-        (now_ms - tl->last_any_ms) >= (uint32_t)NYAN_FRAME_MAX_DT_MS) {
+    /* 没齐也判: 只要距上次判定过了 NYAN_FRAME_MIN_MS, 就拿手上最新的值判一次.
+     * 这是延迟的关键 —— 原版就是"每圈拿现有数据判", 不会为了等第 32 路把前 31 路
+     * 一起压 11ms. 这里给 3ms 节流, 等于判定频率约 300Hz, 延迟上限 3ms. */
+    if ((now_ms - tl->last_eval_ms) >= (uint32_t)NYAN_FRAME_MIN_MS) {
         tl->fresh = 0u;
-        tl->timeouts++;
         return true;
     }
     return false;

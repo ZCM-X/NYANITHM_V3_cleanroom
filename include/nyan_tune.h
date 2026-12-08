@@ -61,6 +61,12 @@
 #define NYAN_FRAME_STALE_MS     80u
 /* 一帧超过这个间隔就认为是断流, 重新同步(不参与 dt 统计) */
 #define NYAN_FRAME_MAX_DT_MS    120u
+/* 判定节流: 不必等 32 路收齐, 只要有新样本且距上次判定过了这么久就判一次.
+ * 这是整条链**唯一**的延迟来源, 越小越跟手:
+ *   3ms  -> 判定约 300Hz, 延迟上限 3ms
+ *   11ms -> 等于等整帧(旧行为), 延迟上限 ~11ms
+ * 调小只多烧一点 CPU(32 路一轮约 10µs), 对 125MHz 不算事. */
+#define NYAN_FRAME_MIN_MS       3u
 
 /* 开机校准窗口: 这段时间内取均值为基线, 峰峰值为噪声 */
 #define NYAN_CAL_MS             400u
@@ -356,7 +362,7 @@
  * NYAN_FW_TAG:     测试号/构建时间(由 build.ps1 自动写成 beta_yyyyMMddHHmm)。
  * 上位机发 0xBE 读回 32 字节 ASCII, 例如 "NYAN-V3 community beta_202612082120"。 */
 #define NYAN_FW_EDITION        "community"
-#define NYAN_FW_TAG            "beta_202612082126"
+#define NYAN_FW_TAG            "beta_202612082146"
 #define NYAN_FW_ID             "NYAN-V3 " NYAN_FW_EDITION " " NYAN_FW_TAG
 
 #endif /* NYAN_TUNE_H */
