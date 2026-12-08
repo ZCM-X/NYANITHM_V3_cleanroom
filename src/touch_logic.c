@@ -348,8 +348,14 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
                         nb_best = tl->value[c];
                     }
                 }
+                /* 跟随的三个硬条件(少一条就会"一次按下点亮一片" = 爆绿):
+                 *   1) 相邻那路是**真按出来的**(上面已保证 assisted == 0)
+                 *   2) 本路必须比相邻**弱**   —— 跟随是用来补"滑过去的尾巴",
+                 *      不是用来点亮一按就亮的邻居; 只卡"≥2/3"会一次点亮两三个邻居
+                 *   3) 相邻必须够强: 弱邻居自己都还没坐实, 不能当佐证 */
                 bool assist = false;
                 if (nb_best != 0u && v >= (uint8_t)NYAN_SLIDE_ASSIST_VALUE &&
+                    nb_best >= (uint8_t)NYAN_PRESS_VALUE && v < nb_best &&
                     (uint32_t)v * NYAN_SLIDE_ASSIST_RATIO >=
                         (uint32_t)nb_best * (NYAN_SLIDE_ASSIST_RATIO - 1u)) {
                     assist = true;
