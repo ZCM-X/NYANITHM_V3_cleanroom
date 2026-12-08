@@ -194,6 +194,7 @@ void tl_note_sample(tl_t *tl, uint8_t ch, uint16_t raw, uint32_t now_ms)
     }
     tl->raw[ch] = raw;
     tl->fresh |= (uint32_t)1u << ch;
+    tl->seq[ch]++;          /* 标记"这一路来了新样本", 起手确认要按样本数算, 不能按判定次数算 */
     tl->last_any_ms = now_ms;
 }
 
@@ -353,8 +354,19 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
                         (uint32_t)nb_best * (NYAN_SLIDE_ASSIST_RATIO - 1u)) {
                     assist = true;
                 }
-                /* 起手: 零确认帧 */
-                if (v >= (uint8_t)NYAN_PRESS_VALUE || assist) {
+
+                /* 起手双通道:
+                 *   强信号 v >= FAST_VALUE        -> 立刻判(硬拍不吃延迟)
+                 *   弱信号 v >= PRESS_VALUE       -> 要求**上一个样本**也过门限
+                 * 后者专治"手指刚靠近/一蹭"那一帧的弱信号(表现为提前绿、容易蹭).
+                 * 注意确认必须按"样本"算, 不能按判定次数算: 3ms 一次的判定里
+                 * 同一路样本可能被看两三次, 按次数算就等于没确认. */
+                const bool is_new = (tl->seq[i] != tl->seq_seen[i]);
+                const uint8_t vp = tl->value_prev[i];
+                const bool strong = (v >= (uint8_t)NYAN_FAST_VALUE);
+                const bool weak_confirmed = (v >= (uint8_t)NYAN_PRESS_VALUE) &&
+                                            (vp >= (uint8_t)NYAN_PRESS_VALUE);
+                if (strong || weak_confirmed || assist) {
                     tl->on[i] = true;
                     tl->assisted[i] = assist;
                     tl->rel_ms[i] = 0u;
@@ -363,6 +375,11 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
                     if (assist) {
                         handoff |= (uint32_t)1u << i;
                     }
+                }
+                /* 记录"上一个样本"的值: 只在新样本到达时更新 */
+                if (is_new) {
+                    tl->seq_seen[i] = tl->seq[i];
+                    tl->value_prev[i] = v;
                 }
             } else {
                 /* 松手: 门限分两档 —— 有真实相邻按压时用桥接档(滑过交界电荷被平分) */

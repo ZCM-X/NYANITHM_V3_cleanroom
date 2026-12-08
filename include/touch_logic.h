@@ -62,6 +62,12 @@ typedef struct {
     /* ---- 强度 ---- */
     uint8_t  value[TL_CH];        /* 当帧瞬时强度(判定用) */
     uint8_t  level[TL_CH];        /* 峰值保持(上报用) */
+    /* 上一个**样本**的强度(不是上一次判定). 弱信号起手要求连续两个样本都过门限,
+     * 用来挡"手指刚靠近那一下"的弱信号(表现为提前绿 / 一蹭就亮).
+     * 强信号(>= FAST_VALUE)不用等, 直接判 —— 硬拍不吃延迟. */
+    uint8_t  value_prev[TL_CH];
+    uint16_t seq[TL_CH];          /* IRQ 里每来一个样本 +1, 用来区分"是不是新样本" */
+    uint16_t seq_seen[TL_CH];
 
     /* ---- 按键状态 ---- */
     bool     on[TL_CH];
