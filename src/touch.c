@@ -127,7 +127,11 @@ void touch_update(void)
         return;
     }
     for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
-        touch_data[i] = tl_value(&tl, i);
+        /* 上报用"峰值保持"强度, 不用 3 样本中值:
+         * 一次快 tap 只有 1~2 个样本, 中值上留不下痕迹(内部 on=1, 报出去却是 0),
+         * 表现出来就是"tap 判得不稳". strength 起手立刻跟、松手每帧减半,
+         * 所以短按也留得下 3~4 帧的可见脉冲; 持续按压时它就等于当前强度. */
+        touch_data[i] = tl_strength(&tl, i);
     }
 }
 
