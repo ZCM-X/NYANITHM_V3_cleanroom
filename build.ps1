@@ -40,7 +40,8 @@ if (-not $SkipBuild) {
 
     foreach ($cfg in @(
             @{ Dir = 'build_B';    Def = '-DNYAN_CDC_ANALOG=ON'; Out = 'nyanithm_v3_B_analog.bin' },
-            @{ Dir = 'build_real'; Def = '-DNYAN_CDC_NOFLOOR=ON'; Out = 'nyanithm_v3_real.bin' }
+            @{ Dir = 'build_real'; Def = '-DNYAN_CDC_NOFLOOR=ON'; Out = 'nyanithm_v3_real.bin' },
+            @{ Dir = 'build_fastraw'; Def = '-DNYAN_CDC_ANALOG=ON -DNYAN_FAST_RAW=ON'; Out = 'nyanithm_v3_fast.bin' }
         )) {
         Write-Host "构建 $($cfg.Dir) ..."
         & $cmake -S $here -B (Join-Path $here $cfg.Dir) -G Ninja -DCMAKE_BUILD_TYPE=Release `
@@ -58,7 +59,8 @@ New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
 $jobs = @(
     @{ Bin = 'build_B\nyanithm_v3_B_analog.bin'; Uf2 = "nyanithm_v3_$Tag.uf2"; Alias = 'nyanithm_v3.uf2' },
-    @{ Bin = 'build_real\nyanithm_v3_real.bin'; Uf2 = "nyanithm_v3_real_$Tag.uf2"; Alias = 'nyanithm_v3_real.uf2' }
+    @{ Bin = 'build_real\nyanithm_v3_real.bin'; Uf2 = "nyanithm_v3_real_$Tag.uf2"; Alias = 'nyanithm_v3_real.uf2' },
+    @{ Bin = 'build_fastraw\nyanithm_v3_fast.bin'; Uf2 = "nyanithm_v3_fast_$Tag.uf2"; Alias = 'nyanithm_v3_fast.uf2' }
 )
 foreach ($j in $jobs) {
     $bin = Join-Path $here $j.Bin

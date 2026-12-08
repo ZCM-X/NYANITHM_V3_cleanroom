@@ -119,6 +119,9 @@
  * 不给正常按键加延迟; 帧率掉到 40Hz 以下才退化成 2 帧. */
 #define NYAN_ARM_MS             8u
 #define NYAN_ARM_MAX_FRAMES     2u
+#ifndef NYAN_MEDIAN_N
+#define NYAN_MEDIAN_N           3u   /* 每路中值窗口: 3=稳(默认) / 1=最跟手(等于不做中值) */
+#endif
 
 /* 滑动跟随: 相邻通道已经按着时, 本通道用更低的门限起手.
  * 滑动经过两列交界时, 手指的电荷被两列平分, 两列各拿一半,
@@ -352,7 +355,7 @@
  *   1) 编进固件 —— 上位机发 0xBE 读回 12 字节 ASCII, 测试的人能自报版本
  *   2) 出现在输出文件名里(见 CMakeLists 的 OUTPUT_NAME / dist 里的文件名)
  * 每发一版测试固件就 +1, 并在 docs/04_测试版本.md 记一行改了什么。 */
-#define NYAN_FW_TAG            "beta_202612082104"
+#define NYAN_FW_TAG            "beta_202612082120"
 #define NYAN_FW_ID             "NYAN-V3 " NYAN_FW_TAG
 
 #endif /* NYAN_TUNE_H */

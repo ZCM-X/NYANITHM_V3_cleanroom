@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.13)
+cmake_minimum_required(VERSION 3.13)
 
 # Nyanithm V3 净室固件 (独立重写版)
 # 只依赖 Pico SDK 与 TinyUSB, 不使用任何原有固件源码.
@@ -55,6 +55,13 @@ option(NYAN_CDC_NOFLOOR "活底设 0, 按下就报真实强度" OFF)
 if(NYAN_CDC_NOFLOOR)
     target_compile_definitions(nyanithm_v3 PRIVATE NYAN_CDC_HYBRID=1 NYAN_CDC_FLOOR=0)
     set_property(TARGET nyanithm_v3 PROPERTY OUTPUT_NAME "nyanithm_v3_real")
+endif()
+
+# 最跟手变体: -DNYAN_FAST_RAW=ON -> 不做中值(NYAN_MEDIAN_N=1), 等于原版那种"立刻反应"
+option(NYAN_FAST_RAW "不做中值, 最跟手" OFF)
+if(NYAN_FAST_RAW)
+    target_compile_definitions(nyanithm_v3 PRIVATE NYAN_MEDIAN_N=1)
+    set_property(TARGET nyanithm_v3 PROPERTY OUTPUT_NAME "nyanithm_v3_fast")
 endif()
 
 target_link_libraries(nyanithm_v3 PRIVATE
