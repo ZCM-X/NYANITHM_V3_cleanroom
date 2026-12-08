@@ -100,7 +100,7 @@
  * 快打: 150. 达到这个强度第一帧就立刻判按下(硬拍不吃 arm 延迟).
  *       调低 -> 反应更快, 但毛刺也更容易漏进来.
  */
-#define NYAN_PRESS_VALUE        50u
+#define NYAN_PRESS_VALUE        46u
 #define NYAN_RELEASE_VALUE      26u
 #define NYAN_BRIDGE_VALUE       18u
 #define NYAN_FAST_VALUE         150u
@@ -127,6 +127,8 @@
  * 就把整排通道链式刷亮. */
 #define NYAN_SLIDE_ASSIST_VALUE 26u   /* 跟随起手门限(≈830 计数) */
 #define NYAN_SLIDE_ASSIST_RATIO 3u    /* 候选*RATIO >= 相邻*(RATIO-1) */
+#define NYAN_SLIDE_NEIGHBOUR_MIN 30u   /* 佐证通道的强度下限(放低是为了点滑/flick带得动;
+                                     * 链式传染由 assisted 标记掐死, 不靠这个门槛) */
 /* flick 加强档(-DNYAN_FLICK_BOOST=ON): 真正把"跟手"放松一档.
  * 起手门限 26->20 (v >= 0.5*相邻 时立刻起手, 原来要 2/3).
  * 注意 RATIO 的算法: v * R >= nb * (R-1)  <=>  v >= nb*(R-1)/R

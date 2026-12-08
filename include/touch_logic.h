@@ -59,6 +59,11 @@ typedef struct {
     uint8_t  arm_cnt[TL_CH];
     uint8_t  rel_cnt[TL_CH];
     uint8_t  freeze[TL_CH];     /* 下一帧禁止跟基线 */
+    /* 这一路是被"滑动跟随"点亮的(不是自己按出来的).
+     * 它不能再当其它通道的佐证: 否则一个弱通道被点亮后又能点亮下一个, 链条沿整排烧起来
+     * (实测就是"触摸乱飞"). 有了这个身份标记, 佐证门槛就能放低(点滑/轻滑也带得起来),
+     * 而链条结构上仍然走不出第二跳. */
+    uint8_t  assisted[TL_CH];
     uint32_t last_strong_ms[TL_CH];
     uint32_t on_ms[TL_CH];
 

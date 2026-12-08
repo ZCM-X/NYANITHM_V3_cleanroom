@@ -529,6 +529,7 @@ static void force_release(tl_t *tl, unsigned i)
     tl->base[i] = tl->filt[i];
     tl->value[i] = 0u;
     tl->on[i] = 0u;
+    tl->assisted[i] = 0u;
     tl->arm_cnt[i] = 0u;
     tl->rel_cnt[i] = 0u;
 }
@@ -788,16 +789,17 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
             /* 滑动跟随: 相邻已经按着, 且本通道不弱于相邻的 RATIO 关系, 就用低门限起手.
              * 这一条专门吃"滑过两列交界那一帧两边各一半"的空档.
              *
-             * 关键约束: 佐证必须是**真实按下**(value >= PRESS_VALUE), 不能是被 assist
-             * 顶上去的通道. 否则会链式传染 —— 一个弱通道(20)被 assist 点亮, 它又成了
-             * 相邻的佐证, 20x4 >= 20x3 成立, 整排一起烧起来(实测就是"触摸乱飞").
-             * 加上这个约束, 链条最多走一跳, 不会失控. */
+             * 关键约束: 佐证必须是**自己按出来的**通道(assisted == 0), 不能是被跟随
+             * 顶上去的通道. 否则会链式传染 —— 一个弱通道被点亮后又成了相邻的佐证,
+             * 整排一起烧起来(实测就是"触摸乱飞").
+             * 佐证强度门槛可以放低到 NYAN_SLIDE_NEIGHBOUR_MIN, 因为"身份"这一层已经
+             * 把链条掐死了; 点滑/轻滑(flick)正是需要这个更低的门槛才带得动. */
             uint8_t pth = (uint8_t)NYAN_PRESS_VALUE;
             uint8_t nb_best = 0u;
             for (unsigned k = 0; k < 3u; ++k) {
                 unsigned nb = (k == 0u) ? (i ^ 1u) : ((k == 1u) ? (i - 2u) : (i + 2u));
-                if (nb < TL_CH && tl->on[nb] &&
-                    tl->value[nb] >= (uint8_t)NYAN_PRESS_VALUE &&
+                if (nb < TL_CH && tl->on[nb] && (tl->assisted[nb] == 0u) &&
+                    tl->value[nb] >= (uint8_t)NYAN_SLIDE_NEIGHBOUR_MIN &&
                     tl->value[nb] > nb_best) {
                     nb_best = tl->value[nb];
                 }
@@ -811,6 +813,7 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
             }
             if (va >= NYAN_FAST_VALUE || assist) {
                 tl->on[i] = 1u;
+                tl->assisted[i] = assist ? 1u : 0u;   /* 记录"是跟随来的还是真按的" */
                 tl->arm_cnt[i] = 0u;
                 tl->rel_cnt[i] = 0u;
                 tl->on_ms[i] = now_ms;
@@ -823,6 +826,7 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
                 }
                 if (tl->arm_cnt[i] >= arm_frames) {
                     tl->on[i] = 1u;
+                    tl->assisted[i] = 0u;
                     tl->arm_cnt[i] = 0u;
                     tl->rel_cnt[i] = 0u;
                     tl->on_ms[i] = now_ms;
@@ -852,6 +856,7 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
                 }
                 if (tl->rel_cnt[i] >= rel_frames) {
                     tl->on[i] = 0u;
+                    tl->assisted[i] = 0u;
                     tl->arm_cnt[i] = 0u;
                     tl->rel_cnt[i] = 0u;
                 }
@@ -880,6 +885,7 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
                 }
                 if (tl->on[nb] && tl->value[nb] < NYAN_RELEASE_VALUE) {
                     tl->on[nb] = 0u;
+                    tl->assisted[nb] = 0u;
                     tl->rel_cnt[nb] = 0u;
                 }
             }
