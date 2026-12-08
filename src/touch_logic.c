@@ -104,11 +104,15 @@ void tl_restart_calibration(tl_t *tl, uint32_t now_ms)
 
 /* 校准: 先等前端稳定(连续 NYAN_CAL_STABLE_FRAMES 帧 |raw-prev| <= 带宽),
  * 再采 NYAN_CAL_MS 的均值当基线.
- * 之前"上电即采"采到的是上电上升沿 -> 整板常亮. */
+ * 之前"上电即采"采到的是上电上升沿 -> 整板常亮.
+ *
+ * 注意: tl_evaluate 被调用时 fresh 已经由 tl_frame_due 清掉了, 这里绝不能再拿
+ * fresh 当"本帧是否完整"的判据(上一版就是这么把触摸判死的: 校准永远不结束 ->
+ * ready 永远 false -> 对外全 0). 完整性由 tl_frame_due 保证. */
 static void calibration_step(tl_t *tl, uint32_t now_ms)
 {
     if (!tl->cal_settled) {
-        bool stable = (tl->fresh == 0xFFFFFFFFu);
+        bool stable = (tl->last_any_ms != 0u);
         for (unsigned i = 0; i < TL_CH; ++i) {
             int32_t diff = (int32_t)tl->raw[i] - (int32_t)tl->cal_prev[i];
             if (diff < 0) {
@@ -129,12 +133,16 @@ static void calibration_step(tl_t *tl, uint32_t now_ms)
                 memset(tl->cal_sum, 0, sizeof(tl->cal_sum));
                 memset(tl->cal_n, 0, sizeof(tl->cal_n));
             }
-        } else {
-            tl->cal_stable_cnt = 0u;
+        } else if (tl->cal_stable_cnt > 0u) {
+            tl->cal_stable_cnt--;
         }
-        if ((now_ms - tl->cal_start_ms) > (uint32_t)NYAN_CAL_TIMEOUT_MS) {
-            tl->cal_start_ms = now_ms;
-            tl->cal_stable_cnt = 0u;
+        /* 硬兜底: 一直稳不下来就用当前值直接起步.
+         * 宁可基线不完美, 也绝不能出现"板子完全没触摸". */
+        if ((now_ms - tl->cal_start_ms) > (uint32_t)(NYAN_CAL_TIMEOUT_MS * 2u)) {
+            tl->cal_settled = true;
+            tl->cal_win_ms = now_ms;
+            memset(tl->cal_sum, 0, sizeof(tl->cal_sum));
+            memset(tl->cal_n, 0, sizeof(tl->cal_n));
         }
         return;
     }
@@ -163,7 +171,8 @@ static void calibration_step(tl_t *tl, uint32_t now_ms)
             mx = mean;
         }
     }
-    /* 噪声底: 通道均值的极差/8, 卡在 [下限, 上限]. 只保证"没碰时 value = 0". */
+    /* 噪声底: 通道均值极差/8, 卡在 [下限, 上限]. 目标只是"没碰时 value = 0".
+     * 极差为 0(所有通道一模一样, 常见于还没开始送数据)时用下限. */
     const uint32_t spread = (mx > mn) ? ((uint32_t)mx - (uint32_t)mn) : 0u;
     uint16_t noise = (uint16_t)(spread / 8u);
     noise = (uint16_t)clamp_i32((int32_t)noise, (int32_t)NYAN_NOISE_MIN,
