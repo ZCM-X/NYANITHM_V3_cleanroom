@@ -40,41 +40,32 @@ $tune = [regex]::Replace($tune, $pattern, "#define NYAN_FW_TAG            `"$Tag
 Set-Content -Path $tunePath -Value $tune -Encoding UTF8 -NoNewline
 Write-Host "固件标识: NYAN-V3 $Edition $Tag"
 
-# ---- 2) 构建两个口径 ----
+# ---- 2) 构建(只有一个固件) ----
 if (-not $SkipBuild) {
     $env:TMP = Join-Path $tc 'tmp'
     $env:TEMP = $env:TMP
     $env:PATH = (Join-Path $tc 'xpack-arm-none-eabi-gcc-15.2.1-1.1\bin') + ';' + $tc + ';' + $env:PATH
 
-    foreach ($cfg in @(
-            @{ Dir = 'build_B';    Def = '-DNYAN_CDC_ANALOG=ON'; Out = 'nyanithm_v3_B_analog.bin' },
-            @{ Dir = 'build_real'; Def = '-DNYAN_CDC_NOFLOOR=ON'; Out = 'nyanithm_v3_real.bin' },
-            @{ Dir = 'build_fastraw'; Def = '-DNYAN_CDC_ANALOG=ON -DNYAN_FAST_RAW=ON'; Out = 'nyanithm_v3_fast.bin' }
-        )) {
-        Write-Host "构建 $($cfg.Dir) ..."
-        & $cmake -S $here -B (Join-Path $here $cfg.Dir) -G Ninja -DCMAKE_BUILD_TYPE=Release `
-            "-DPICO_SDK_PATH=$tc\pico-sdk" -DPICO_PLATFORM=rp2040 -DPICO_BOARD=pico `
-            -DPICO_NO_PICOTOOL=1 $cfg.Def `
-            "-DCMAKE_MAKE_PROGRAM=$ninja" "-DPython3_EXECUTABLE=$py" 2>&1 | Out-Null
-        & $cmake --build (Join-Path $here $cfg.Dir) 2>&1 | Select-String -Pattern 'error|warning|FAILED'
-        if ($LASTEXITCODE -ne 0) { throw "$($cfg.Dir) 构建失败" }
-    }
+    Write-Host "构建 ..."
+    & $cmake -S $here -B (Join-Path $here 'build') -G Ninja -DCMAKE_BUILD_TYPE=Release `
+        "-DPICO_SDK_PATH=$tc\pico-sdk" -DPICO_PLATFORM=rp2040 -DPICO_BOARD=pico `
+        -DPICO_NO_PICOTOOL=1 `
+        "-DCMAKE_MAKE_PROGRAM=$ninja" "-DPython3_EXECUTABLE=$py" 2>&1 | Out-Null
+    & $cmake --build (Join-Path $here 'build') 2>&1 | Select-String -Pattern 'error|warning|FAILED'
+    if ($LASTEXITCODE -ne 0) { throw "构建失败" }
 }
 
-# ---- 3) 打包成带时间戳的 UF2 ----
+# ---- 3) 打包成带版本标识的 UF2(只出一份) ----
 $dist = Join-Path $here 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
 $jobs = @(
-    @{ Bin = 'build_B\nyanithm_v3_B_analog.bin'; Uf2 = "nyanithm_v3_${Edition}_$Tag.uf2";        Alias = 'nyanithm_v3.uf2' },
-    @{ Bin = 'build_real\nyanithm_v3_real.bin'; Uf2 = "nyanithm_v3_${Edition}_real_$Tag.uf2"; Alias = 'nyanithm_v3_real.uf2' },
-    @{ Bin = 'build_fastraw\nyanithm_v3_fast.bin'; Uf2 = "nyanithm_v3_${Edition}_fast_$Tag.uf2"; Alias = 'nyanithm_v3_fast.uf2' }
+    @{ Bin = 'build\nyanithm_v3.bin'; Uf2 = "nyanithm_v3_${Edition}_$Tag.uf2" }
 )
 foreach ($j in $jobs) {
     $bin = Join-Path $here $j.Bin
     $uf2 = Join-Path $dist $j.Uf2
     & $py (Join-Path $here 'tools\mkuf2.py') $bin $uf2 rp2040 | Out-Null
-    Copy-Item $uf2 (Join-Path $dist $j.Alias) -Force
     $h = (Get-FileHash $uf2 -Algorithm SHA256).Hash
     Write-Host ("  {0,-52} {1,7} 字节  {2}" -f $j.Uf2, (Get-Item $uf2).Length, $h.Substring(0, 16))
 }

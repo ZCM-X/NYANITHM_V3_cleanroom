@@ -28,41 +28,9 @@ add_executable(nyanithm_v3
 
 target_include_directories(nyanithm_v3 PRIVATE include ${CMAKE_CURRENT_LIST_DIR})
 
-# A 版(默认): 0xB1 送判定后的 0/128
-# B 版: -DNYAN_CDC_ANALOG=ON -> 送模拟强度 + 40 门限(照常见做法 口径), 用于对比测试
-option(NYAN_CDC_ANALOG "0xB1 送模拟强度(相邻口径)而不是 0/128" OFF)
-if(NYAN_CDC_ANALOG)
-    target_compile_definitions(nyanithm_v3 PRIVATE NYAN_CDC_BINARY=0)
-    set_property(TARGET nyanithm_v3 PROPERTY OUTPUT_NAME "nyanithm_v3_B_analog")
-endif()
-
-# flick 加强档: -DNYAN_FLICK_BOOST=ON -> 滑动跟随放松一档(起手 26->20, 相邻比 2/3->3/4)
-option(NYAN_FLICK_BOOST "滑动跟随放松一档, 治快速甩动" OFF)
-if(NYAN_FLICK_BOOST)
-    target_compile_definitions(nyanithm_v3 PRIVATE NYAN_FLICK_BOOST=1)
-    set_property(TARGET nyanithm_v3 PROPERTY OUTPUT_NAME "nyanithm_v3_A_flick")
-endif()
-
-# 混合口径(推荐): -DNYAN_CDC_HYBRID=ON -> 按下报真实强度(带 96 活底), 松开报 0
-option(NYAN_CDC_HYBRID "0xB1 报真实强度+活底(手感自然, 判定仍在固件)" OFF)
-if(NYAN_CDC_HYBRID)
-    target_compile_definitions(nyanithm_v3 PRIVATE NYAN_CDC_HYBRID=1)
-    set_property(TARGET nyanithm_v3 PROPERTY OUTPUT_NAME "nyanithm_v3_hybrid")
-endif()
-
-# 纯真实值: 按下报真实强度, 不加活底(96 那层去掉)
-option(NYAN_CDC_NOFLOOR "活底设 0, 按下就报真实强度" OFF)
-if(NYAN_CDC_NOFLOOR)
-    target_compile_definitions(nyanithm_v3 PRIVATE NYAN_CDC_HYBRID=1 NYAN_CDC_FLOOR=0)
-    set_property(TARGET nyanithm_v3 PROPERTY OUTPUT_NAME "nyanithm_v3_real")
-endif()
-
-# 最跟手变体: -DNYAN_FAST_RAW=ON -> 不做中值(NYAN_MEDIAN_N=1), 等于原版那种"立刻反应"
-option(NYAN_FAST_RAW "不做中值, 最跟手" OFF)
-if(NYAN_FAST_RAW)
-    target_compile_definitions(nyanithm_v3 PRIVATE NYAN_MEDIAN_N=1)
-    set_property(TARGET nyanithm_v3 PROPERTY OUTPUT_NAME "nyanithm_v3_fast")
-endif()
+# 只有一个固件: 上报口径固定写在 include/nyan_tune.h (模拟强度 + 40 门限).
+# 以前那些对比变体(二进制 / 真实值 / 混合 / 最跟手 / flick 加强)全部删除:
+# 只发一个固件, 避免测试的人拿错版本, 也免掉"这是哪一版"的沟通成本.
 
 target_link_libraries(nyanithm_v3 PRIVATE
     pico_stdlib

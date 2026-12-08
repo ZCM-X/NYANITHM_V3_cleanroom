@@ -258,7 +258,7 @@
  * 改成送 128/0(与原厂 v2 固件同一口径)以后, 判定完全由固件这套状态机决定.
  * 想回到旧行为(用抓数工具看强度曲线)就把这里设 0 —— 注意那时 0xBB 也能看原始值. */
 #ifndef NYAN_CDC_BINARY
-#define NYAN_CDC_BINARY         1
+#define NYAN_CDC_BINARY         0
 #endif
 #define NYAN_CDC_PRESS_VALUE    128u  /* 与原厂 v2 的 touchData32 一致 */
 /* NYAN_CDC_BINARY = 0 时(模拟量口径)的噪声门: 低于等于此值直接送 0.
@@ -362,7 +362,7 @@
  * NYAN_FW_TAG:     测试号/构建时间(由 build.ps1 自动写成 beta_yyyyMMddHHmm)。
  * 上位机发 0xBE 读回 32 字节 ASCII, 例如 "NYAN-V3 community beta_202612082120"。 */
 #define NYAN_FW_EDITION        "community"
-#define NYAN_FW_TAG            "beta_202612082146"
+#define NYAN_FW_TAG            "beta_202612082150"
 #define NYAN_FW_ID             "NYAN-V3 " NYAN_FW_EDITION " " NYAN_FW_TAG
 
 #endif /* NYAN_TUNE_H */
