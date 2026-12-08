@@ -1,4 +1,4 @@
-/* nyan_tune.h —— Nyanithm V3 优化版唯一调参入口
+﻿/* nyan_tune.h —— Nyanithm V3 优化版唯一调参入口
  *
  * 所有跟"手感"有关的常数都在这里, 改这一个文件就够了, 不用翻实现.
  * 每个值后面都写了: 它管什么症状 / 调大调小会怎样 / 出厂值是怎么来的.
@@ -352,7 +352,7 @@
  *   1) 编进固件 —— 上位机发 0xBE 读回 12 字节 ASCII, 测试的人能自报版本
  *   2) 出现在输出文件名里(见 CMakeLists 的 OUTPUT_NAME / dist 里的文件名)
  * 每发一版测试固件就 +1, 并在 docs/04_测试版本.md 记一行改了什么。 */
-#define NYAN_FW_TAG            "t01"
+#define NYAN_FW_TAG            "beta_202612082104"
 #define NYAN_FW_ID             "NYAN-V3 " NYAN_FW_TAG
 
 #endif /* NYAN_TUNE_H */

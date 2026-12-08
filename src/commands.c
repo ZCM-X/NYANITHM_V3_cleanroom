@@ -172,7 +172,7 @@ static void execute(uint8_t command)
     }
     case CMD_FW_ID: {
         /* 测试号自报: 固定 12 字节 ASCII, 不足补 0 */
-        uint8_t out[12];
+        uint8_t out[32];
         memset(out, 0, sizeof(out));
         const char *id = NYAN_FW_ID;
         for (unsigned i = 0; i < sizeof(out) && id[i] != 0; ++i) {
