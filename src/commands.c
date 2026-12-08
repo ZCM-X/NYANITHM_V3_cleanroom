@@ -32,6 +32,7 @@
 #define CMD_AIR_DEBUG     0xBAu
 #define CMD_TOUCH_RAW     0xBBu
 #define CMD_TOUCH_STATS   0xBDu
+#define CMD_FW_ID         0xBEu   /* 读固件标识: 12 字节 ASCII */
 
 static uint8_t state = 0;   /* 0 = 等命令, 1 = 收载荷 */
 static uint8_t pending_cmd = 0;
@@ -166,6 +167,17 @@ static void execute(uint8_t command)
         out[9] = (uint8_t)((s.timeouts >> 24) & 0xFFu);
         out[10] = s.polarity;
         out[11] = 0u;
+        cdc_write_all(out, sizeof(out));
+        break;
+    }
+    case CMD_FW_ID: {
+        /* 测试号自报: 固定 12 字节 ASCII, 不足补 0 */
+        uint8_t out[12];
+        memset(out, 0, sizeof(out));
+        const char *id = NYAN_FW_ID;
+        for (unsigned i = 0; i < sizeof(out) && id[i] != 0; ++i) {
+            out[i] = (uint8_t)id[i];
+        }
         cdc_write_all(out, sizeof(out));
         break;
     }
