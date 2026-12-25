@@ -23,6 +23,12 @@ static nyan_config_t g_cfg;
 static bool g_has_saved = false;
 static uint8_t g_slot = 0;
 static uint8_t g_ver = CONFIG_VERSION;
+/* 原始 128 字节配置块(最近一次从 flash 读到 / 从主机 0xB6 收到的完整内容).
+ * 我们只解释其中 0..25 这些字段, 后面的保留区(26..126)可能被原版固件/配置软件
+ * 拿来存别的东西(原版固件里能看到对 cfg[58] 的读取). 所以回写时必须原样保留,
+ * 不能 memset 成 0 —— 一旦清零, 刷回原版固件后那些位置就变成了 0. */
+static uint8_t g_raw[CONFIG_SIZE];
+static bool g_have_raw = false;
 
 static const uint8_t *slot_ptr(unsigned index)
 {
@@ -67,7 +73,12 @@ static void raw_unpack(const uint8_t raw[CONFIG_SIZE], nyan_config_t *cfg)
 
 static void raw_pack(const nyan_config_t *cfg, uint8_t raw[CONFIG_SIZE])
 {
-    memset(raw, 0, CONFIG_SIZE);
+    /* 先保留上次的原始块(含我们不认识的保留区), 再覆盖我们认识的字段 */
+    if (g_have_raw) {
+        memcpy(raw, g_raw, CONFIG_SIZE);
+    } else {
+        memset(raw, 0, CONFIG_SIZE);
+    }
     raw[0] = CONFIG_MAGIC;
     raw[1] = cfg->cfg_ver ? cfg->cfg_ver : CONFIG_VERSION;
     raw[2] = CONFIG_HW_VERSION;
@@ -120,6 +131,8 @@ void config_init(void)
         found = true;
     }
     if (found) {
+        memcpy(g_raw, slot_ptr(g_slot), CONFIG_SIZE);
+        g_have_raw = true;
         raw_unpack(slot_ptr(g_slot), &g_cfg);
         g_ver = g_cfg.cfg_ver;
         g_has_saved = true;
@@ -141,6 +154,8 @@ bool config_apply_raw(const uint8_t in[CONFIG_SIZE])
     if (!raw_valid(in)) {
         return false;
     }
+    memcpy(g_raw, in, CONFIG_SIZE);
+    g_have_raw = true;
     raw_unpack(in, &g_cfg);
     return true;
 }
@@ -179,6 +194,8 @@ void config_reset(void)
     restore_interrupts(ints);
 
     config_defaults(&g_cfg);
+    memset(g_raw, 0, sizeof(g_raw));
+    g_have_raw = false;
     g_has_saved = false;
     g_slot = 0;
     g_ver = CONFIG_VERSION;
