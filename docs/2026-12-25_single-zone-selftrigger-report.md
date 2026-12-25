@@ -61,3 +61,30 @@ nyanithm_v3_community_beta_202612251527.uf2   96768 字节
 SHA256 583F43BAA64E6476AA0AA07A715D48775300DCF49923E5CAC781D62C606EC262
 0xBE → NYAN-V3 community beta_202612251527
 ```
+
+## 追加：面板显示 0 区数值 0 / 68 / 78 一直跳
+
+`value = (raw - base - noise) >> 5`，所以 68/78 对应 **raw 比基线高 2200~2500 计数**。
+
+排查到的机制（重写时丢掉的旧版保护）：
+
+- 重写版里 `vmin` / `vmax` 在每轮判定里**无条件**接受新低/新高（旧版 `vmin` 要连续 3
+  帧、`vmax` 有 100 计数死区）。
+- 某一路有大幅噪声毛刺时：`vmin` 被单次毛刺拉低 → `span = vmax - vmin` 变大 →
+  `lim = vmin + 30% * span` 被拉低 → **基线被这个上限一路往下拽** → 差值涨到 ~2200
+  → 判定为按下 → 兜底后基线重定回 raw → 再被拽下去 → **0 / 68 / 78 循环跳**。
+- 旧版还有一条 `idle_frames > 300` 时 `vmin` 慢慢回涨，重写也丢了。
+
+修复（本次）：
+- `vmin` 必须**连续 3 个新样本**都在往下才更新（按样本序号计，不是按 3ms 判定次数）；
+- `vmax` 恢复 +100 死区；
+- 恢复空闲时 `vmin` 缓慢回涨；
+- 标定时 `vmin = 该路 cal_min`、`vmax = mean + NYAN_SPAN_DEFAULT`（不再等于 mean）。
+
+产物：
+
+```
+nyanithm_v3_community_beta_202612251539.uf2   97792 字节
+SHA256 67DF7000A9D5EFF907A64A8F96C513BF5C38C27295BE947DF368C078E9F4D1E8
+0xBE → NYAN-V3 community beta_202612251539
+```

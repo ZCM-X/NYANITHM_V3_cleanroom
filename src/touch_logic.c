@@ -212,8 +212,18 @@ static void calibration_step(tl_t *tl, uint32_t now_ms)
             window_bad = true;
         }
         tl->base[i] = mean;
-        tl->vmin[i] = mean;
-        tl->vmax[i] = mean;
+        /* 量程起点: vmin 取标定窗口里这路自己的最低值, vmax 给一个初始量程.
+         * 旧版重写后这里把 vmin*vmax 都设成 mean, 之后又无条件接受单次新低/新高,
+         * 一旦某一路有大幅噪声毛刺: vmin 被拉低 -> span 变大 -> 30% 上限（lim）被拉低
+         * -> 基线被一路往下拽 -> 差值涨到 ~2200 -> 自己触发, 松手/兜底后基线回原地,
+         * 再被拽下去 -> 表现为"某一区 0 68 78 一直跳". */
+        tl->vmin[i] = (tl->cal_min[i] != 0xFFFFu) ? tl->cal_min[i] : mean;
+        {
+            uint32_t vm = (uint32_t)mean + (uint32_t)NYAN_SPAN_DEFAULT;
+            tl->vmax[i] = (vm > 0xFFFFu) ? 0xFFFFu : (uint16_t)vm;
+        }
+        tl->low_cnt[i] = 0u;
+        tl->idle_frames[i] = 0u;
         if (mean < mn) {
             mn = mean;
         }
@@ -586,11 +596,31 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
             tl->base[i] = (uint16_t)clamp_i32((int32_t)tl->base[i] + step,
                                               0, 0xFFFF);
         }
-        if (tl->raw[i] < tl->vmin[i]) {
-            tl->vmin[i] = tl->raw[i];
+        /* vmin 只认"连续 3 个新样本都在往下"才算新低(单帧下探是噪声, 不能算);
+         * vmax 只认明显超出(死区 100)才更新 —— 这两条防的是单次毛刺把量程拉爆.
+         * 确认必须按样本序号算: 3ms 判定一次, 同一路样本会被看 3~4 次, 按次数算等于没确认. */
+        if (tl->seq[i] != tl->range_seq[i]) {
+            tl->range_seq[i] = tl->seq[i];
+            if (tl->raw[i] < tl->vmin[i]) {
+                if (++tl->low_cnt[i] >= 3u) {
+                    tl->vmin[i] = tl->raw[i];
+                    tl->low_cnt[i] = 0u;
+                }
+            } else {
+                tl->low_cnt[i] = 0u;
+            }
+            if ((uint32_t)tl->raw[i] > (uint32_t)tl->vmax[i] + 100u) {
+                tl->vmax[i] = tl->raw[i];
+            }
         }
-        if (tl->raw[i] > tl->vmax[i]) {
-            tl->vmax[i] = tl->raw[i];
+        /* 空闲足够久 & 当前 raw 高于 vmin -> 让 vmin 慢慢回涨, 防止量程被一次低毛刺永久拉爆 */
+        if (tl->on[i] || tl->value[i] != 0u) {
+            tl->idle_frames[i] = 0u;
+        } else if (tl->idle_frames[i] < 0xFFFFu) {
+            tl->idle_frames[i]++;
+        }
+        if (tl->idle_frames[i] > 300u && (int32_t)tl->raw[i] > (int32_t)tl->vmin[i]) {
+            tl->vmin[i]++;
         }
         int32_t span = (int32_t)tl->vmax[i] - (int32_t)tl->vmin[i];
         if (span <= 0) {

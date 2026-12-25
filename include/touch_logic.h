@@ -57,6 +57,9 @@ typedef struct {
     uint16_t noise[TL_CH];
     uint16_t vmin[TL_CH];
     uint16_t vmax[TL_CH];
+    uint8_t  low_cnt[TL_CH];   /* vmin 向下确认计数: 必须连续 3 次新低才算, 单次毛刺不算 */
+    uint16_t range_seq[TL_CH]; /* 量程更新用的样本序号: 同一路样本被看多次只能算一次 */
+    uint16_t idle_frames[TL_CH];
 
     /* ---- 极性投票 ---- */
     uint8_t  polarity;
