@@ -5,7 +5,7 @@
  *      而出厂配置是 5 个 heightOffset + lightLimit@22 + latency@23.
  *      => 读进来的是错位的垃圾: AIR 偏移全错、灯亮度读成 0.
  *   2) 存储位置不同: 净室版写 0x101FC000/32 槽, 原厂写最后 4KB(0x101FF000)/16 页.
- *      => 自己的固件永远看不到机器上已有的 airMin/airMax, 一直跑默认 50/400.
+ *      => 自己的固件永远看不到机器上已有的 airMin/airMax, 一直跑默认 55/255.
  * 现在两边都按原厂来: 位置 0x101FF000, 16 页 x 256, 遇到第一个坏页就停(和原厂同款).
  */
 #include "config.h"
@@ -98,8 +98,8 @@ static void config_defaults(nyan_config_t *cfg)
 {
     memset(cfg, 0, sizeof(*cfg));
     cfg->mode = MODE_CHUNITHM;
-    cfg->air_max = 400u;
-    cfg->air_min = 50u;
+    cfg->air_max = 255u;
+    cfg->air_min = 55u;
     cfg->light_limit = 255u;
     cfg->cfg_ver = CONFIG_VERSION;
 }
@@ -147,9 +147,13 @@ bool config_apply_raw(const uint8_t in[CONFIG_SIZE])
 
 void config_save(void)
 {
-    uint8_t raw[CONFIG_SIZE];
+    /* flash_range_program() 要求按整页(256B)写入。
+     * 原实现只有 128B 的 raw，却传入 CONFIG_SLOT_STRIDE=256，
+     * 会从栈上继续读取 128B 未定义数据写入 Flash。 */
+    uint8_t page[CONFIG_SLOT_STRIDE];
     g_cfg.cfg_ver = g_ver;
-    raw_pack(&g_cfg, raw);
+    memset(page, 0xFF, sizeof(page));
+    raw_pack(&g_cfg, page);
 
     /* 原厂同款轮转: 已有内容就写下一页; 写满 16 页就整扇区擦掉从第 0 页重来 */
     uint8_t next = g_has_saved ? (uint8_t)((g_slot + 1u) % CONFIG_SLOT_COUNT) : 0u;
@@ -159,7 +163,7 @@ void config_save(void)
     if (next == 0u) {
         flash_range_erase(CONFIG_FLASH_OFFSET, FLASH_SECTOR_SIZE);
     }
-    flash_range_program(offset, raw, CONFIG_SLOT_STRIDE);
+    flash_range_program(offset, page, CONFIG_SLOT_STRIDE);
     restore_interrupts(ints);
 
     g_slot = next;
@@ -168,6 +172,12 @@ void config_save(void)
 
 void config_reset(void)
 {
+    /* 0xB5 的语义是擦除持久化配置。
+     * 原实现只清 RAM，重启后旧配置又会从 Flash 读回来。 */
+    uint32_t ints = save_and_disable_interrupts();
+    flash_range_erase(CONFIG_FLASH_OFFSET, FLASH_SECTOR_SIZE);
+    restore_interrupts(ints);
+
     config_defaults(&g_cfg);
     g_has_saved = false;
     g_slot = 0;

@@ -85,12 +85,23 @@ static void neighbours(unsigned ch, unsigned out[3])
 void tl_reset(tl_t *tl, uint32_t now_ms)
 {
     memset(tl, 0, sizeof(*tl));
+#if NYAN_TOUCH_POLARITY == NYAN_POLARITY_DOWN
+    tl->polarity = NYAN_POLARITY_DOWN;
+    tl->pol_locked = true;
+#elif NYAN_TOUCH_POLARITY == NYAN_POLARITY_UP
     tl->polarity = NYAN_POLARITY_UP;
+    tl->pol_locked = true;
+#else
+    tl->polarity = NYAN_POLARITY_UP;
+    tl->pol_locked = false;
+#endif
     tl->backpalm_scope = 0xFFFFFFFFu;
     for (unsigned i = 0; i < TL_CH; ++i) {
         tl->vmin[i] = 0xFFFFu;
         tl->vmax[i] = 0u;
         tl->noise[i] = (uint16_t)NYAN_NOISE_MIN;
+        tl->cal_min[i] = 0xFFFFu;
+        tl->cal_max[i] = 0u;
     }
     tl->cal_start_ms = now_ms ? now_ms : 1u;
     tl->last_eval_ms = now_ms ? now_ms : 1u;
@@ -100,6 +111,17 @@ void tl_reset(tl_t *tl, uint32_t now_ms)
 void tl_restart_calibration(tl_t *tl, uint32_t now_ms)
 {
     tl_reset(tl, now_ms);
+}
+
+static bool calibration_retry(tl_t *tl, uint32_t now_ms)
+{
+    if (tl->cal_retries == 0u) {
+        return false;
+    }
+    uint8_t left = (uint8_t)(tl->cal_retries - 1u);
+    tl_reset(tl, now_ms);
+    tl->cal_retries = left;
+    return true;
 }
 
 /* 校准: 先等前端稳定(连续 NYAN_CAL_STABLE_FRAMES 帧 |raw-prev| <= 带宽),
@@ -132,6 +154,10 @@ static void calibration_step(tl_t *tl, uint32_t now_ms)
                 tl->cal_win_ms = now_ms;
                 memset(tl->cal_sum, 0, sizeof(tl->cal_sum));
                 memset(tl->cal_n, 0, sizeof(tl->cal_n));
+                for (unsigned i = 0; i < TL_CH; ++i) {
+                    tl->cal_min[i] = 0xFFFFu;
+                    tl->cal_max[i] = 0u;
+                }
             }
         } else if (tl->cal_stable_cnt > 0u) {
             tl->cal_stable_cnt--;
@@ -143,24 +169,48 @@ static void calibration_step(tl_t *tl, uint32_t now_ms)
             tl->cal_win_ms = now_ms;
             memset(tl->cal_sum, 0, sizeof(tl->cal_sum));
             memset(tl->cal_n, 0, sizeof(tl->cal_n));
+            for (unsigned i = 0; i < TL_CH; ++i) {
+                tl->cal_min[i] = 0xFFFFu;
+                tl->cal_max[i] = 0u;
+            }
         }
         return;
     }
 
     for (unsigned i = 0; i < TL_CH; ++i) {
-        tl->cal_sum[i] = (uint16_t)(tl->cal_sum[i] + tl->raw[i]);
+        if (tl->sample_ms[i] == 0u ||
+            (now_ms - tl->sample_ms[i]) > (uint32_t)NYAN_FRAME_STALE_MS) {
+            continue;
+        }
+        tl->cal_sum[i] += tl->raw[i];
         if (tl->cal_n[i] < 0xFFFFu) {
             tl->cal_n[i]++;
+        }
+        if (tl->raw[i] < tl->cal_min[i]) {
+            tl->cal_min[i] = tl->raw[i];
+        }
+        if (tl->raw[i] > tl->cal_max[i]) {
+            tl->cal_max[i] = tl->raw[i];
         }
     }
     if ((now_ms - tl->cal_win_ms) < (uint32_t)NYAN_CAL_MS) {
         return;
     }
 
+    bool window_bad = false;
     uint16_t mn = 0xFFFFu, mx = 0u;
     for (unsigned i = 0; i < TL_CH; ++i) {
-        uint32_t n = tl->cal_n[i] ? tl->cal_n[i] : 1u;
+        if (tl->cal_n[i] == 0u) {
+            window_bad = true;
+            continue;
+        }
+        uint32_t n = tl->cal_n[i];
         uint16_t mean = (uint16_t)(tl->cal_sum[i] / n);
+        if (tl->cal_min[i] != 0xFFFFu &&
+            (uint32_t)tl->cal_max[i] - (uint32_t)tl->cal_min[i] >
+                (uint32_t)NYAN_CAL_MAX_P2P) {
+            window_bad = true;
+        }
         tl->base[i] = mean;
         tl->vmin[i] = mean;
         tl->vmax[i] = mean;
@@ -171,15 +221,43 @@ static void calibration_step(tl_t *tl, uint32_t now_ms)
             mx = mean;
         }
     }
-    /* 噪声底: 通道均值极差/8, 卡在 [下限, 上限]. 目标只是"没碰时 value = 0".
-     * 极差为 0(所有通道一模一样, 常见于还没开始送数据)时用下限. */
-    const uint32_t spread = (mx > mn) ? ((uint32_t)mx - (uint32_t)mn) : 0u;
-    uint16_t noise = (uint16_t)(spread / 8u);
-    noise = (uint16_t)clamp_i32((int32_t)noise, (int32_t)NYAN_NOISE_MIN,
-                               (int32_t)NYAN_NOISE_MAX);
+
+    /* 校准窗口被触摸/强烈抖动污染时，丢弃整窗重来。 */
+    unsigned verify_bad = 0u;
     for (unsigned i = 0; i < TL_CH; ++i) {
-        tl->noise[i] = noise;
+        int32_t dev = (int32_t)tl->raw[i] - (int32_t)tl->base[i];
+        if (dev < 0) {
+            dev = -dev;
+        }
+        if (dev >= (int32_t)NYAN_CAL_VERIFY_COUNTS) {
+            verify_bad++;
+        }
     }
+    if (verify_bad >= (unsigned)NYAN_CAL_VERIFY_COUNT) {
+        window_bad = true;
+    }
+    if (window_bad && calibration_retry(tl, now_ms)) {
+        return;
+    }
+    /* 噪声底: 逐通道用它自己在标定窗口里的峰峰值算(和原版一致).
+     * 之前重写成"全板 32 路共用一个值(均值极差/8)", 一个天生噪声大的电极
+     * 会丢掉自己的噪声底 -> 单区自己触发. 现在每路各算各的. */
+    for (unsigned i = 0; i < TL_CH; ++i) {
+        uint32_t p2p = 0u;
+        if (tl->cal_min[i] != 0xFFFFu && tl->cal_max[i] >= tl->cal_min[i]) {
+            p2p = (uint32_t)tl->cal_max[i] - (uint32_t)tl->cal_min[i];
+        }
+        uint32_t noise = p2p * 2u + 16u;
+        if (noise < (uint32_t)NYAN_NOISE_MIN) {
+            noise = NYAN_NOISE_MIN;
+        }
+        if (noise > (uint32_t)NYAN_NOISE_MAX) {
+            noise = NYAN_NOISE_MAX;
+        }
+        tl->noise[i] = (uint16_t)noise;
+    }
+    (void)mn;
+    (void)mx;
     tl->ready = true;
 }
 
@@ -195,6 +273,7 @@ void tl_note_sample(tl_t *tl, uint8_t ch, uint16_t raw, uint32_t now_ms)
     tl->raw[ch] = raw;
     tl->fresh |= (uint32_t)1u << ch;
     tl->seq[ch]++;          /* 标记"这一路来了新样本", 起手确认要按样本数算, 不能按判定次数算 */
+    tl->sample_ms[ch] = now_ms;
     tl->last_any_ms = now_ms;
 }
 
@@ -203,15 +282,20 @@ bool tl_frame_due(tl_t *tl, uint32_t now_ms)
     if (tl->last_any_ms == 0u) {
         return false;
     }
-    /* 完整帧到齐: 立刻判(最理想的情况) */
+    /* 完整帧到齐: 立刻判(最理想的情况). */
     if (tl->fresh == 0xFFFFFFFFu) {
         tl->fresh = 0u;
         return true;
     }
-    /* 没齐也判: 只要距上次判定过了 NYAN_FRAME_MIN_MS, 就拿手上最新的值判一次.
-     * 这是延迟的关键 —— 原版就是"每圈拿现有数据判", 不会为了等第 32 路把前 31 路
-     * 一起压 11ms. 这里给 3ms 节流, 等于判定频率约 300Hz, 延迟上限 3ms. */
-    if ((now_ms - tl->last_eval_ms) >= (uint32_t)NYAN_FRAME_MIN_MS) {
+    /* 没齐也判, 但必须真的收到新样本.
+     * 旧实现只看 last_any_ms, 导致 UART 停止后主循环每 3ms 重复消费同一组 raw,
+     * 让松手/粘键计时器在没有新数据时继续跑, 也会把旧值误当成持续信号.
+     * 这里保留 3ms 节流, 同时把 fresh 作为新样本闸门. */
+    if (tl->fresh != 0u &&
+        (now_ms - tl->last_eval_ms) >= (uint32_t)NYAN_FRAME_MIN_MS) {
+        if ((now_ms - tl->last_any_ms) >= (uint32_t)NYAN_FRAME_STALE_MS) {
+            tl->timeouts++;
+        }
         tl->fresh = 0u;
         return true;
     }
@@ -248,7 +332,10 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
     if (!tl->pol_locked) {
         unsigned up = 0u, dn = 0u, quiet = 0u;
         for (unsigned i = 0; i < TL_CH; ++i) {
-            int32_t dev = (int32_t)tl->raw[i] - (int32_t)tl->vmin[i];
+            /* 极性证据必须相对当前基线计算。
+             * 用 vmin 会把向下变化永远截掉, 因为 vmin 本身只会向更小的 raw 更新,
+             * 所以 DOWN 极性在自动模式下永远投不出票. */
+            int32_t dev = (int32_t)tl->raw[i] - (int32_t)tl->base[i];
             if (dev >= (int32_t)NYAN_POLARITY_EVIDENCE_COUNTS) {
                 up++;
             } else if (dev <= -(int32_t)NYAN_POLARITY_EVIDENCE_COUNTS) {
@@ -257,7 +344,9 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
                 quiet++;
             }
         }
-        if ((up + dn) >= 1u && (up + dn) <= 6u && quiet >= (TL_CH - 8u)) {
+        if ((up + dn) >= 1u &&
+            (up + dn) <= (unsigned)NYAN_POLARITY_MAX_CHANS &&
+            quiet >= (TL_CH - 8u)) {
             if (up != 0u && dn == 0u && tl->pol_vote_up < 255u) {
                 tl->pol_vote_up++;
             } else if (dn != 0u && up == 0u && tl->pol_vote_dn < 255u) {
@@ -277,8 +366,10 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
     /* ---- 2. 逐通道强度(无中值, 零延迟) ---- */
     int32_t d[TL_CH];
     for (unsigned i = 0; i < TL_CH; ++i) {
+        const bool sample_valid = tl->sample_ms[i] != 0u &&
+            (now_ms - tl->sample_ms[i]) <= (uint32_t)NYAN_FRAME_STALE_MS;
         d[i] = signed_delta(tl, i, tl->raw[i]);
-        tl->value[i] = delta_to_value(tl, i, d[i]);
+        tl->value[i] = sample_valid ? delta_to_value(tl, i, d[i]) : 0u;
     }
 
     /* ---- 3. 环境帧: 整板共模跳变 ----
@@ -484,8 +575,15 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
         int32_t diff = (int32_t)tl->raw[i] - (int32_t)tl->base[i];
         int32_t adiff = (diff < 0) ? -diff : diff;
         if ((uint32_t)adiff <= (uint32_t)tl->noise[i] + (uint32_t)NYAN_BASE_SLEW_BAND) {
-            tl->base[i] = (uint16_t)clamp_i32((int32_t)tl->base[i] +
-                                                  (diff / (int32_t)(1u << NYAN_BASE_SLEW_SHIFT)),
+            const int32_t quantum = (int32_t)(1u << NYAN_BASE_SLEW_SHIFT);
+            /* C 的有符号整数除法向零截断, 原式会让 -1..-(quantum-1)
+             * 永远得到 0, 于是基线只能向上跟随, 向下漂移会累积成高阈值.
+             * 对小于一个量化步长的漂移也至少移动 1 count, 保持双向对称. */
+            int32_t step = diff / quantum;
+            if (step == 0 && diff != 0) {
+                step = (diff > 0) ? 1 : -1;
+            }
+            tl->base[i] = (uint16_t)clamp_i32((int32_t)tl->base[i] + step,
                                               0, 0xFFFF);
         }
         if (tl->raw[i] < tl->vmin[i]) {

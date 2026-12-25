@@ -1,4 +1,4 @@
-﻿/* air.c —— AIR 硬件层 + 判定, 判定逻辑照搬 v2 原版
+/* air.c —— AIR 硬件层 + 判定, 判定逻辑照搬 v2 原版
  *
  * 为什么改成 v2 原版:
  *   净室版(v3)自己发明了一套"多路合并成单一高度 -> 游戏阶梯 -> kGameMask"的映射.
@@ -49,6 +49,7 @@ static uint32_t last_sample_ms[AIR_SENSOR_COUNT];
 static uint32_t arm_ms[AIR_SENSOR_COUNT];
 static uint32_t revive_ms[AIR_SENSOR_COUNT];
 static uint8_t revive_tries[AIR_SENSOR_COUNT];
+static uint32_t last_air_update_ms;
 
 /* 每个档位自己的输出状态与翻转计时(去抖用) */
 
@@ -77,6 +78,7 @@ static bool air_boot_sensor(unsigned index)
 
 void air_init(void)
 {
+    last_air_update_ms = 0u;
     vl53_bus_init();
     sleep_ms(AIR_BOOT_SETTLE_MS);
 
@@ -103,16 +105,10 @@ void air_init(void)
 /* 掉线自愈: 某路完全没有样本才重初始化 */
 static void air_revive_check(uint32_t now)
 {
-    bool bus_alive = false;
-    for (unsigned i = 0; i < AIR_SENSOR_COUNT; ++i) {
-        if (last_sample_ms[i] != 0u && (now - last_sample_ms[i]) < 500u) {
-            bus_alive = true;
-            break;
-        }
-    }
-    if (!bus_alive) {
-        return;
-    }
+    /* 不要要求先有一颗传感器成功出数。
+     * 所有路同时初始化失败时，旧代码 bus_alive 永远为 false，导致自愈逻辑
+     * 永远不执行，只有整机重启才能恢复。每一路按 arm_ms/last_sample_ms
+     * 自己计时即可覆盖“全失败”和“单路掉线”两种情况。 */
     for (unsigned i = 0; i < AIR_SENSOR_COUNT; ++i) {
         if (revive_tries[i] >= AIR_REVIVE_MAX_TRIES) {
             continue;
@@ -136,6 +132,11 @@ static void air_revive_check(uint32_t now)
 void air_update(void)
 {
     uint32_t now = to_ms_since_boot(get_absolute_time());
+    if (last_air_update_ms != 0u &&
+        (now - last_air_update_ms) < 10u) {
+        return;
+    }
+    last_air_update_ms = now;
 
     const nyan_config_t *cfg = config_get();
 
@@ -149,6 +150,7 @@ void air_update(void)
         if (vl53_read_if_ready(&sensors[i], &range)) {
             air_raw[i] = range;
             last_sample_ms[i] = now ? now : 1u;
+            revive_tries[i] = 0u;
             int32_t h = (int32_t)range + (int32_t)cfg->height_offset[i];
             if (h < 0) {
                 h = 0;
@@ -162,16 +164,30 @@ void air_update(void)
 
     air_revive_check(now);
 
-        /* v2 原版同款: 这一轮没有任何新样本就不重算(保持上一次的档位) */
+        /* 没有新样本时保持输出，但传感器全部超时就清掉旧 AIR，避免粘档。 */
     if (!updated) {
+        bool all_stale = true;
+        for (unsigned i = 0; i < AIR_SENSOR_COUNT; ++i) {
+            if (last_sample_ms[i] != 0u &&
+                (now - last_sample_ms[i]) < NYAN_AIR_SAMPLE_STALE_MS) {
+                all_stale = false;
+                break;
+            }
+        }
+        if (all_stale) {
+            air_merged = AIR_INVALID_MM;
+            for (unsigned j = 0; j < 6u; ++j) {
+                air_keys[j] = false;
+            }
+        }
         return;
     }
 
-    int16_t air_min = (int16_t)cfg->air_min;
-    int16_t air_max = (int16_t)cfg->air_max;
+    int32_t air_min = (int32_t)cfg->air_min;
+    int32_t air_max = (int32_t)cfg->air_max;
     if (air_max <= air_min) {
-        air_min = 50;
-        air_max = 400;
+        air_min = 55;
+        air_max = 255;
     }
     int32_t d_h = (((int32_t)air_max - (int32_t)air_min) * 21) >> 7;
     if (d_h <= 0) {

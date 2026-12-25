@@ -32,7 +32,7 @@
 
 /* 配置存 flash 最后 4KB(v2/v3 原厂就在这里, 16 页 x 256 轮转).
  * 净室版原来写成 0x101FC000 / 32 槽 —— 和原厂固件完全是两个地方, 等于
- * "自己的固件永远读不到机器上真实的 airMin/airMax", 一直用默认 50/400,
+ * "自己的固件永远读不到机器上真实的 airMin/airMax", 一直用默认 55/255,
  * AIR 判定带落在错的高度上 -> 乱出档、抖. */
 #define CONFIG_FLASH_BASE       0x101FF000u
 #define CONFIG_FLASH_OFFSET     (CONFIG_FLASH_BASE - 0x10000000u)

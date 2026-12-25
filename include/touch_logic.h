@@ -43,8 +43,13 @@ typedef struct {
     uint8_t  cal_stable_cnt;
     bool     cal_settled;
     uint32_t cal_win_ms;
-    uint16_t cal_sum[TL_CH];
+    uint32_t cal_sum[TL_CH];
     uint16_t cal_n[TL_CH];
+    uint16_t cal_min[TL_CH];
+    uint16_t cal_max[TL_CH];
+
+    /* 每路最后一次真实样本，用于丢路隔离 */
+    uint32_t sample_ms[TL_CH];
     uint8_t  cal_retries;
 
     /* ---- 基线 / 量程 ---- */

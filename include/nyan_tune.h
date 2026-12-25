@@ -38,7 +38,13 @@
 #define NYAN_POLARITY_DOWN      1u    /* 触摸时 raw 变小 */
 
 #ifndef NYAN_TOUCH_POLARITY
-#define NYAN_TOUCH_POLARITY     NYAN_POLARITY_AUTO
+/* 默认直接锁 UP(触摸时 raw 变大) —— 和原版固件的单方向判定一致.
+ * 之前默认 AUTO 会自动投票, 12-24 那次把投票基准改成 base 之后 DOWN 也能投出来了:
+ * 只要某一个电极有 >500 计数的向下毛刺, 连投 3 次就会把整板极性锁成 DOWN,
+ * 表现就是"那一个区域自己乱触发, 别的区域正常触摸反而不响应".
+ * 前端方向是硬件属性(同批次一致), 实测这块板是 UP, 所以这里直接锁死.
+ * 真要换成方向相反的批次, 把这里改成 NYAN_POLARITY_DOWN 即可. */
+#define NYAN_TOUCH_POLARITY     NYAN_POLARITY_UP
 #endif
 
 /* 极性投票: 单通道偏移超过这个计数才算"一次触摸证据"(噪声不会到 500) */
@@ -367,7 +373,7 @@
  * NYAN_FW_TAG:     测试号/构建时间(由 build.ps1 自动写成 beta_yyyyMMddHHmm)。
  * 上位机发 0xBE 读回 32 字节 ASCII, 例如 "NYAN-V3 community beta_202612082120"。 */
 #define NYAN_FW_EDITION        "community"
-#define NYAN_FW_TAG            "beta_202612090739"
+#define NYAN_FW_TAG            "beta_202612251524"
 #define NYAN_FW_ID             "NYAN-V3 " NYAN_FW_EDITION " " NYAN_FW_TAG
 
 #endif /* NYAN_TUNE_H */

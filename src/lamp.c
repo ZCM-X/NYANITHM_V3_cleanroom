@@ -56,7 +56,9 @@ uint16_t lamp_get_report(uint8_t report_id, uint8_t *buffer, uint16_t reqlen)
         if (reqlen < 28u) {
             return 0;
         }
-        uint16_t id = (uint16_t)buffer[0] | ((uint16_t)buffer[1] << 8);
+        /* GET_REPORT 回调拿到的是设备输出缓冲区，里面没有主机请求的 lamp id。
+         * 不能读取未初始化的 buffer[0:1] 作为 id，否则主机会收到随机灯号。 */
+        uint16_t id = 0u;
         memset(buffer, 0, 28u);
         buffer[0] = (uint8_t)(id & 0xFFu);
         buffer[1] = (uint8_t)(id >> 8);

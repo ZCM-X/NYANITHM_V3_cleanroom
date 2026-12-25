@@ -40,7 +40,9 @@ static uint16_t need = 0;
 static uint16_t got = 0;
 static uint8_t payload[128];
 static uint32_t last_rx_ms = 0;
+static uint32_t payload_start_ms = 0;
 static bool ever_rx = false;
+#define CDC_PAYLOAD_TIMEOUT_MS 500u
 
 static void cdc_write_all(const uint8_t *data, uint16_t len)
 {
@@ -197,6 +199,18 @@ static void execute(uint8_t command)
 
 void commands_poll(void)
 {
+    if (state != 0u) {
+        uint32_t now = to_ms_since_boot(get_absolute_time());
+        if (!tud_cdc_connected() ||
+            (now - payload_start_ms) >= CDC_PAYLOAD_TIMEOUT_MS) {
+            state = 0u;
+            pending_cmd = 0u;
+            need = 0u;
+            got = 0u;
+            return;
+        }
+    }
+
     if (state == 0u) {
         uint8_t command = 0;
         if (tud_cdc_read(&command, 1u) == 1u) {
@@ -205,11 +219,13 @@ void commands_poll(void)
             if (command == CMD_SET_LEDS) {
                 state = 1u;
                 pending_cmd = command;
+                payload_start_ms = to_ms_since_boot(get_absolute_time());
                 need = 96u;
                 got = 0u;
             } else if (command == CMD_SET_CONFIG) {
                 state = 1u;
                 pending_cmd = command;
+                payload_start_ms = to_ms_since_boot(get_absolute_time());
                 need = 128u;
                 got = 0u;
             } else {

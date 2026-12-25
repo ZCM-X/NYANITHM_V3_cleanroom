@@ -118,21 +118,21 @@ void touch_update(void)
         return;
     }
 
+    /* 评估期间也暂时屏蔽 UART IRQ，避免 evaluator 读到一半时 raw 被另一半样本改写。
+     * 评估只遍历 32 路，耗时远小于 UART FIFO 可承受的窗口。 */
+    save = save_and_disable_interrupts();
     tl_evaluate(&tl, now);
 
     if (!tl_ready(&tl)) {
-        /* 校准(或重新校准)期间对外一律不亮: 上一版这里直接 return,
-         * touch_data 会一直保留"常亮"的旧值, 刷完就整板按下. */
+        restore_interrupts(save);
         memset(touch_data, 0, sizeof(touch_data));
         return;
     }
     for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
-        /* 上报用"峰值保持"强度, 不用 3 样本中值:
-         * 一次快 tap 只有 1~2 个样本, 中值上留不下痕迹(内部 on=1, 报出去却是 0),
-         * 表现出来就是"tap 判得不稳". strength 起手立刻跟、松手每帧减半,
-         * 所以短按也留得下 3~4 帧的可见脉冲; 持续按压时它就等于当前强度. */
         touch_data[i] = tl_strength(&tl, i);
     }
+    restore_interrupts(save);
+
 }
 
 void touch_backpalm_scope(uint32_t mask)
