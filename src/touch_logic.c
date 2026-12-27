@@ -56,10 +56,10 @@ static int32_t signed_delta(const tl_t *tl, unsigned ch, uint16_t sample)
     return ((int32_t)sample - (int32_t)tl->base[ch]) * pol_sign(tl);
 }
 
-/* 差值 -> 强度(0..254): 减噪声底, 再 >>5(与旧固件 touch_data 同口径) */
+/* 差值 -> 强度(0..254): 减噪声底、减悬停校准偏移, 再 >>5(与旧固件 touch_data 同口径) */
 static uint8_t delta_to_value(const tl_t *tl, unsigned ch, int32_t d)
 {
-    int32_t dd = d - (int32_t)tl->noise[ch];
+    int32_t dd = d - (int32_t)tl->noise[ch] - (int32_t)tl->hover[ch];
     if (dd <= 0) {
         return 0u;
     }
@@ -737,4 +737,15 @@ void tl_force_polarity(tl_t *tl, uint8_t pol)
 void tl_set_backpalm_scope(tl_t *tl, uint32_t mask)
 {
     tl->backpalm_scope = mask;
+}
+
+void tl_set_hover_off(tl_t *tl, const uint8_t hover_off[TL_CH])
+{
+    for (unsigned i = 0; i < TL_CH; ++i) {
+        uint16_t q = (hover_off != NULL) ? (uint16_t)hover_off[i] : 0u;
+        if (q > 254u) {
+            q = 254u;
+        }
+        tl->hover[i] = (uint16_t)(q * 8u);
+    }
 }

@@ -147,3 +147,18 @@ SHA256 6E89D0415F51F007AFA8EBB5F7204D15BEE2A0DE17F427099F9B28AE8E36AF9E
 
 产物：nyanithm_v3_community_beta_202612271904.uf2（100864 字节）
 SHA256 8A26F761DA0FD1504DF9A6E6D005B51AF4ECB0CB997F1C6ABB777EDF63B1CC71
+
+## 追加：触摸悬停（扣桌）校准（2026-12-27）
+
+判定差值里新增每路的"悬停偏移"：`value = (raw - base - noise - hover_off*8) >> 5`，
+按下门限 1472 计数不变（音符判定不受影响），只把触发点往"贴上"方向推。
+
+- 配置保留区 75..106 = hover_off[32]（u8，单位 8 计数，0..254 → 0..2032，0=关）
+- `touch_logic`：`tl_t.hover[32]`，`tl_set_hover_off()`；`delta_to_value` 扣掉它
+- `touch.c`：`touch_update()` 每圈从 config 同步，面板改完立即生效
+- 面板另存一份 `控制面板_校准版.html`：新增「触摸悬停校准（扣桌）」区 —
+  「扣桌校准」读 0xBB（32 路 raw + baseline）10 次求平均，H = mean(raw-base) / 8 写进 config 并保存；
+  「清除校准」把 32 路清零；下方 32 格显示每路偏移（计数）
+
+产物：nyanithm_v3_community_beta_202612271914.uf2（101376 字节）
+SHA256 13740BF745FD3345956BFD23AD71DDDCDC5F13E0F3F6E867182B6B24D24EE73C

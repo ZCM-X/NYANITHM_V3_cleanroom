@@ -82,6 +82,9 @@ static void raw_unpack(const uint8_t raw[CONFIG_SIZE], nyan_config_t *cfg)
         for (unsigned i = 0; i < 6u; ++i) {
             cfg->key_air[i] = keymap_ok ? raw[69u + i] : 0u;
         }
+        for (unsigned i = 0; i < 32u; ++i) {
+            cfg->hover_off[i] = keymap_ok ? raw[75u + i] : 0u;
+        }
     }
     cfg->cfg_ver = raw[1];
 }
@@ -124,6 +127,9 @@ static void raw_pack(const nyan_config_t *cfg, uint8_t raw[CONFIG_SIZE])
     }
     for (unsigned i = 0; i < 6u; ++i) {
         raw[69u + i] = cfg->key_air[i];
+    }
+    for (unsigned i = 0; i < 32u; ++i) {
+        raw[75u + i] = cfg->hover_off[i];
     }
     raw[36] = CONFIG_KEYMAP_MAGIC;
     uint8_t x = 0;

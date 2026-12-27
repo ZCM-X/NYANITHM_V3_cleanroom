@@ -55,6 +55,7 @@ typedef struct {
     /* ---- 基线 / 量程 ---- */
     uint16_t base[TL_CH];
     uint16_t noise[TL_CH];
+    uint16_t hover[TL_CH];     /* 悬停校准偏移(计数): 从差值里扣掉, 不改门限 */
     uint16_t vmin[TL_CH];
     uint16_t vmax[TL_CH];
     uint8_t  low_cnt[TL_CH];   /* vmin 向下确认计数: 必须连续 3 次新低才算, 单次毛刺不算 */
@@ -118,5 +119,7 @@ uint16_t tl_baseline(const tl_t *tl, uint8_t ch);
 uint8_t  tl_polarity(const tl_t *tl);
 void     tl_force_polarity(tl_t *tl, uint8_t pol);
 void     tl_set_backpalm_scope(tl_t *tl, uint32_t mask);
+/* 悬停(扣桌)校准偏移: 每路 8bit, 单位 8 计数. 调用后立即生效, 不影响 baseline */
+void     tl_set_hover_off(tl_t *tl, const uint8_t hover_off[TL_CH]);
 
 #endif /* NYAN_TOUCH_LOGIC_H */
