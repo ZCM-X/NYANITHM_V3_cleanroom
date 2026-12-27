@@ -8,7 +8,6 @@
 #include <string.h>
 
 #include "board.h"
-#include "config.h"
 #include "hardware/gpio.h"
 #include "hardware/irq.h"
 #include "hardware/sync.h"
@@ -108,9 +107,6 @@ void touch_reset(void)
 void touch_update(void)
 {
     uint32_t now = to_ms_since_boot(get_absolute_time());
-
-    /* 悬停(扣桌)校准偏移: 每圈同步一次配置 → 面板改完立即生效. */
-    tl_set_hover_off(&tl, config_get()->hover_off);
 
     /* fresh 是 IRQ 里置位的; 取走它必须原子, 否则会漏掉同一瞬间到达的那一路,
      * 那一帧就永远收不齐. 临界区只有几条指令, 不会丢 UART 数据(有 32 字节 FIFO). */

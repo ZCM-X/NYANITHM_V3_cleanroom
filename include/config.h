@@ -52,10 +52,6 @@ typedef struct {
     uint8_t  key6[6];
     uint8_t  key_chuni[32];
     uint8_t  key_air[6];
-    /* 触摸悬停(扣桌)校准偏移: 每路一个 8bit, 单位 = 8 计数 (0..254 → 0..2032).
-     * 存在保留区 75..106. 判定时从差值里扣掉, 等于把触发点从"靠近"推近到"贴上",
-     * 但不改 1472 计数这个相对判定门限(音符不丢). 0 = 不校准(原行为). */
-    uint8_t  hover_off[32];
     uint8_t  cfg_ver;        /* 读进来的原始 cfgVer, 存回时原样写出去 */
 } nyan_config_t;
 
