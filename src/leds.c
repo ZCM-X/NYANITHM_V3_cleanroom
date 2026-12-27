@@ -5,6 +5,7 @@
 #include "board.h"
 #include "hardware/clocks.h"
 #include "hardware/pio.h"
+#include "pico/time.h"
 /*
  * WS2812 PIO 程序(标准 800kHz 时序, 由 ws2812.pio 手工汇编得到,
  * 避免构建期依赖 pioasm):
@@ -92,7 +93,12 @@ void leds_status(uint8_t r, uint8_t g, uint8_t b)
 
 void leds_flush(void)
 {
-    if (dirty) {
+    /* WS2812 每帧结束需要 >50us 的低电平复位才会锁存新数据. 主循环很快, 如果连续两圈
+     * 都 dirty(同一帧被反复重写), 两帧之间没有复位间隙, 灯带会错位/频闪.
+     * 这里限制最少 1ms 才发下一帧, 保证帧间有足够长的空闲低电平. */
+    static uint32_t last_flush_ms = 0u;
+    const uint32_t now = to_ms_since_boot(get_absolute_time());
+    if (dirty && (last_flush_ms == 0u || (now - last_flush_ms) >= 1u)) {
         for (unsigned i = 0; i < LED_COUNT; ++i) {
             uint32_t grb = ((uint32_t)frame[i][1] << 16) |
                            ((uint32_t)frame[i][0] << 8) |
@@ -100,6 +106,7 @@ void leds_flush(void)
             pio_sm_put_blocking(pio0, 0, grb << 8u);
         }
         dirty = false;
+        last_flush_ms = now ? now : 1u;
     }
     if (status_dirty) {
         uint32_t grb = ((uint32_t)status[1] << 16) |

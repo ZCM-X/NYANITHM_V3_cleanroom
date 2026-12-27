@@ -133,3 +133,17 @@ SHA256 2D1A4E7D33719B2C8940D99DB328A90142CC6E4EBDBC99AFD6430841DF07C120
 
 产物：nyanithm_v3_community_beta_202612271842.uf2（100352 字节）
 SHA256 6E89D0415F51F007AFA8EBB5F7204D15BEE2A0DE17F427099F9B28AE8E36AF9E
+
+## 追加：4K / 6K 灯光频闪（2026-12-27）
+
+原因：`leds_4k_task` / `leds_6k_task` 每圈先 `leds_fill(...)` 再逐灯覆盖，fill 会把上一帧
+的灯值改掉并置 `dirty`，后面的逐灯写入又改回来 —— 最终帧没变但 `dirty` 一直为真，
+主循环每圈都在重发整帧（约 1ms 一帧）。相邻两帧之间没有 WS2812 需要的 >50us 复位低电平，
+灯带错位 / 频闪。彩虹和主机灯帧都是"一帧算好只写一次"，所以只有 4K/6K 中招。
+
+修复：
+- `modes.c`：4K / 6K 的灯效先算到 `want[31][3]` 再一次写入（leds_set 去重生效）。
+- `leds.c`：`leds_flush()` 增加最小 1ms 帧间隔，保证帧间有复位低电平。
+
+产物：nyanithm_v3_community_beta_202612271904.uf2（100864 字节）
+SHA256 8A26F761DA0FD1504DF9A6E6D005B51AF4ECB0CB997F1C6ABB777EDF63B1CC71

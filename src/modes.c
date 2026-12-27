@@ -354,16 +354,28 @@ static void rainbow_task(void)
     offset++;
 }
 
+/* 4K / 6K 灯效: 先把整帧算到 want[] 里再一次性写.
+ * 以前是先 leds_fill(...) 再逐个改: fill 会把上一帧的值改掉(dirty 置位), 后面的
+ * 逐灯写入又把它改回来 -> 最终帧没变但 dirty 一直是 true -> 主循环每圈都在重发整帧,
+ * 相邻两帧之间没有 WS2812 需要的复位低电平 -> 灯带错位/频闪. 只改 4K/6K 会中招
+ * (彩虹/主机灯帧都是一帧算好只写一次), 所以只有 4K/6K 闪. */
 static void leds_4k_task(void)
 {
     const nyan_config_t *cfg = config_get();
     uint8_t level = cfg->light_limit;
     uint8_t dim = scale8(8u, level);
+    uint8_t want[LED_COUNT][3];
 
-    leds_fill(dim, dim, dim);
+    for (unsigned i = 0; i < LED_COUNT; ++i) {
+        want[i][0] = dim;
+        want[i][1] = dim;
+        want[i][2] = dim;
+    }
     for (unsigned sep = 0; sep < 3; ++sep) {
         uint8_t index = (uint8_t)(7u + sep * 8u);
-        leds_set(index, scale8(255u, level), 0, scale8(255u, level));
+        want[index][0] = scale8(255u, level);
+        want[index][1] = 0u;
+        want[index][2] = scale8(255u, level);
     }
 
     for (unsigned key = 0; key < 4; ++key) {
@@ -378,8 +390,13 @@ static void leds_4k_task(void)
         uint8_t first = (uint8_t)(0u + (3u - key) * 8u);   /* key0 -> led24 */
         uint8_t value = pressed ? level : dim;
         for (unsigned j = 0; j < 7; ++j) {
-            leds_set((unsigned)(first + j), value, value, 0u);
+            want[first + j][0] = value;
+            want[first + j][1] = value;
+            want[first + j][2] = 0u;
         }
+    }
+    for (unsigned i = 0; i < LED_COUNT; ++i) {
+        leds_set(i, want[i][0], want[i][1], want[i][2]);
     }
 }
 
@@ -388,8 +405,9 @@ static void leds_6k_task(void)
     const nyan_config_t *cfg = config_get();
     uint8_t level = cfg->light_limit;
     uint8_t dim = scale8(25u, level);
+    uint8_t want[LED_COUNT][3];
 
-    leds_fill(0u, 0u, 0u);
+    memset(want, 0, sizeof(want));
 
     /* 六个键的灯珠: 2,3,4 / 6,7,8 / 10,11,12 / 18,19,20 / 22,23,24 / 26,27,28 */
     static const uint8_t first[6] = {2u, 6u, 10u, 18u, 22u, 26u};
@@ -407,10 +425,9 @@ static void leds_6k_task(void)
         }
         uint8_t value = pressed ? level : dim;
         for (unsigned j = 0; j < 3; ++j) {
-            leds_set(first[key] + j,
-                     (uint8_t)(hue[key][0] * value),
-                     (uint8_t)(hue[key][1] * value),
-                     (uint8_t)(hue[key][2] * value));
+            want[first[key] + j][0] = (uint8_t)(hue[key][0] * value);
+            want[first[key] + j][1] = (uint8_t)(hue[key][1] * value);
+            want[first[key] + j][2] = (uint8_t)(hue[key][2] * value);
         }
     }
 
@@ -418,10 +435,14 @@ static void leds_6k_task(void)
     uint8_t idle = scale8(25u, level);
     uint8_t left = mouse_left_held ? level : idle;
     uint8_t right = mouse_right_held ? level : idle;
-    leds_set(0u, left, 0u, left);
-    leds_set(1u, left, 0u, left);
-    leds_set(29u, right, 0u, right);
-    leds_set(30u, right, 0u, right);
+    want[0][0] = left;   want[0][1] = 0u;    want[0][2] = left;
+    want[1][0] = left;   want[1][1] = 0u;    want[1][2] = left;
+    want[29][0] = right; want[29][1] = 0u;   want[29][2] = right;
+    want[30][0] = right; want[30][1] = 0u;   want[30][2] = right;
+
+    for (unsigned i = 0; i < LED_COUNT; ++i) {
+        leds_set(i, want[i][0], want[i][1], want[i][2]);
+    }
 }
 
 static void chunithm_leds_task(void)
