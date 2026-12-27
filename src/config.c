@@ -68,6 +68,15 @@ static void raw_unpack(const uint8_t raw[CONFIG_SIZE], nyan_config_t *cfg)
     }
     cfg->light_limit = raw[24];
     cfg->latency = raw[25];
+    {
+        const bool keymap_ok = (raw[36] == CONFIG_KEYMAP_MAGIC);
+        for (unsigned i = 0; i < 4u; ++i) {
+            cfg->key4[i] = keymap_ok ? raw[26u + i] : 0u;
+        }
+        for (unsigned i = 0; i < 6u; ++i) {
+            cfg->key6[i] = keymap_ok ? raw[30u + i] : 0u;
+        }
+    }
     cfg->cfg_ver = raw[1];
 }
 
@@ -98,6 +107,13 @@ static void raw_pack(const nyan_config_t *cfg, uint8_t raw[CONFIG_SIZE])
     }
     raw[24] = cfg->light_limit;
     raw[25] = cfg->latency;
+    for (unsigned i = 0; i < 4u; ++i) {
+        raw[26u + i] = cfg->key4[i];
+    }
+    for (unsigned i = 0; i < 6u; ++i) {
+        raw[30u + i] = cfg->key6[i];
+    }
+    raw[36] = CONFIG_KEYMAP_MAGIC;
     uint8_t x = 0;
     for (unsigned i = 0; i < CONFIG_SIZE - 1u; ++i) {
         x ^= raw[i];

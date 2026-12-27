@@ -102,3 +102,22 @@ SHA256 CD2211B0603FF08D57F5FE6C95F72E3E64EC3CF819CC1BB97B0BF3E7B6138884
 
 产物：nyanithm_v3_community_beta_202612271642.uf2（99328 字节）
 SHA256 446C1514C67B2ED6D5317DE8BFB2098D5648E8453F54259DDDEDFF9F1B60DB73
+
+## 追加：4K / 6K 按键映射（图形化修改）（2026-12-27）
+
+配置块保留区新增字段（老配置没有标记就按默认键位走）：
+
+- 26..29：4K 四个键的 HID Keyboard usage（0 = 默认 K J F D）
+- 30..35：6K 六个键的 HID Keyboard usage（0 = 默认 A S D J K L）
+- 36：`CONFIG_KEYMAP_MAGIC = 0x4B`（有它才认 26..35 是键位，避免把老保留区当键位）
+
+固件：`config.h` 结构加 `key4[4] / key6[6]`，`config.c` 的 raw_unpack / raw_pack 读写，
+`modes.c` 的 4K / 6K 键盘输出按配置 usage 走（0 或超出 0x04..0x65 回落默认）。
+
+控制面板（`web/index.html`，同 Downloads 那份）：
+- 配置面板新增"按键映射"区块：4K 4 个格子、6K 6 个格子；点格子后按要绑定的键，右键格子恢复默认。
+- `ControllerConfig` 增加 key4 / key6 / 原始块保留（toBuffer 不再把 26..126 清零）。
+- 改完自动保存（走原有自动保存流程）。
+
+产物：nyanithm_v3_community_beta_202612271837.uf2（99840 字节）
+SHA256 2D1A4E7D33719B2C8940D99DB328A90142CC6E4EBDBC99AFD6430841DF07C120

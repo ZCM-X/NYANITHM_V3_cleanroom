@@ -10,6 +10,8 @@
 #define CONFIG_VERSION          0x04u
 #define CONFIG_HW_VERSION       0x05u
 #define CONFIG_SIZE             128u
+/* 保留区里放按键映射时用的标记(offset 36). 没有这个标记的老配置按默认键位走. */
+#define CONFIG_KEYMAP_MAGIC     0x4Bu
 
 /* cfg0 功能位 */
 #define CFG0_GAP_DIM            0x02u   /* 缝隙降亮 */
@@ -43,6 +45,10 @@ typedef struct {
     int16_t  height_offset[6];
     uint8_t  light_limit;
     uint8_t  latency;
+    /* 4K / 6K 模式的键盘输出键位(HID Keyboard usage, 0 = 用默认值).
+     * 存在保留区 26..29 / 30..35, 配置面板里可视化改. */
+    uint8_t  key4[4];
+    uint8_t  key6[6];
     uint8_t  cfg_ver;        /* 读进来的原始 cfgVer, 存回时原样写出去 */
 } nyan_config_t;
 

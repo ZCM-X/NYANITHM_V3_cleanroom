@@ -127,6 +127,16 @@ void modes_host_payload(const uint8_t payload[96])
     marquee = false;
 }
 
+/* 4K / 6K 键位可在配置面板里改: 配置里存的是 HID Keyboard usage,
+ * 0 或超出键盘描述符范围(0x04..0x65)的按默认值走. */
+static uint8_t key_usage_or_default(uint8_t usage, uint8_t def)
+{
+    if (usage >= 0x04u && usage <= 0x65u) {
+        return usage;
+    }
+    return def;
+}
+
 /* ---------- 键盘 ---------- */
 
 static void keyboard_task(void)
@@ -153,7 +163,7 @@ static void keyboard_task(void)
                     break;
                 }
             }
-            key_apply(k4k_usage[i], pressed, now);
+            key_apply(key_usage_or_default(cfg->key4[i], k4k_usage[i]), pressed, now);
         }
     } else if (cfg->mode == MODE_6K) {
         for (unsigned i = 0; i < 6; ++i) {
@@ -164,7 +174,7 @@ static void keyboard_task(void)
                     break;
                 }
             }
-            key_apply(k6k_usage[i], pressed, now);
+            key_apply(key_usage_or_default(cfg->key6[i], k6k_usage[i]), pressed, now);
         }
     }
 
