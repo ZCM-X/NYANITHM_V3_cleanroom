@@ -373,7 +373,18 @@
  * NYAN_FW_TAG:     测试号/构建时间(由 build.ps1 自动写成 beta_yyyyMMddHHmm)。
  * 上位机发 0xBE 读回 32 字节 ASCII, 例如 "NYAN-V3 community beta_202612082120"。 */
 #define NYAN_FW_EDITION        "community"
-#define NYAN_FW_TAG            "beta_202612251539"
+#define NYAN_FW_TAG            "beta_202612271633"
 #define NYAN_FW_ID             "NYAN-V3 " NYAN_FW_EDITION " " NYAN_FW_TAG
+
+/* =====================================================================
+ * 13) 灯效速度(空闲彩虹 / 跑马灯)
+ * ===================================================================== */
+/* 空闲彩虹流水: 每这么多毫秒推进一格色相.
+ * 原来按"每 5 次主循环"计数 —— 主循环速度一变(12-24 给 AIR 加了 10ms 节流,
+ * 主循环快了一截), 彩虹速度就跟着起飞. 改成按时间, 与主循环速度无关. */
+#define NYAN_RAINBOW_STEP_MS    20u
+/* 跑马灯(0xB9): 相位每 NYAN_MARQUEE_DIV 毫秒 +1.
+ * 原先是 now/4, 4ms 一格 -> 整条灯约 1 秒跑一圈, 太快. 16ms 一格约 4 秒一圈. */
+#define NYAN_MARQUEE_DIV        16u
 
 #endif /* NYAN_TUNE_H */

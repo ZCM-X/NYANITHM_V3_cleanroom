@@ -296,7 +296,9 @@ static void marquee_task(uint32_t now)
 {
     const nyan_config_t *cfg = config_get();
     uint8_t level = cfg->light_limit;
-    uint8_t phase = (uint8_t)((now / 4u) & 0xFFu);
+    /* 跑马灯: 相位按时间推进. 原来写的是 now/4, 每 4ms 色相+1 -> 整条灯跑一圈只要
+     * 约 1 秒, 明显"起飞". 现在放慢到 1/NYAN_MARQUEE_DIV, 一格/16ms(约 4 秒一圈). */
+    uint8_t phase = (uint8_t)((now / NYAN_MARQUEE_DIV) & 0xFFu);
     for (unsigned i = 0; i < LED_COUNT; ++i) {
         uint8_t r, g, b;
         hsv_to_rgb((uint8_t)(phase + i * 8u), 255, level, &r, &g, &b);
@@ -305,20 +307,22 @@ static void marquee_task(uint32_t now)
 }
 
 /* 空闲彩虹流水: 主机/游戏没有连着时显示(官方 normal 模式同款),
- * 每 5 次循环推进一格色相; 被按住的列显示白光反馈.
+ * 按时间推进色相(每 NYAN_RAINBOW_STEP_MS 一格), 不受主循环速度影响;
+ * 被按住的列显示白光反馈.
  *
  * 白光反馈的判据: 原来用 touch_data[] > 65 —— 那是**模拟强度**的门限,
  * 跟"判定有没有按下"(50) 不是一回事, 于是出现"游戏认、灯不认".
  * 现在直接跟判定结果(touch_emit)走: 判定按下 = 白光, 与固件判定永远一致. */
 static void rainbow_task(void)
 {
-    static uint8_t counter = 0;
+    static uint32_t last_step_ms = 0u;
     static uint8_t offset = 0;
 
-    if (++counter < 5u) {
+    const uint32_t now = to_ms_since_boot(get_absolute_time());
+    if (last_step_ms != 0u && (now - last_step_ms) < (uint32_t)NYAN_RAINBOW_STEP_MS) {
         return;
     }
-    counter = 0;
+    last_step_ms = now ? now : 1u;
 
     const nyan_config_t *cfg = config_get();
     uint8_t level = cfg->light_limit;

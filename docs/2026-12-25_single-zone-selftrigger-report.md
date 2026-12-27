@@ -88,3 +88,15 @@ nyanithm_v3_community_beta_202612251539.uf2   97792 字节
 SHA256 67DF7000A9D5EFF907A64A8F96C513BF5C38C27295BE947DF368C078E9F4D1E8
 0xBE → NYAN-V3 community beta_202612251539
 ```
+
+## 追加：跑马灯 / 空闲彩虹速度起飞（2026-12-27）
+
+12-24 给 AIR 加了 10ms 节流后主循环快了一截，而 ainbow_task() 是按"每 5 次主循环
+推进一格"计数的 —— 循环快了彩虹就跟着飞。改为按时间推进（NYAN_RAINBOW_STEP_MS，20ms）。
+marquee_task() 的相位从 
+ow/4（4ms 一格，约 1 秒一圈）改为 
+ow/16（16ms 一格，约 4 秒一圈）。
+
+产物：
+yanithm_v3_community_beta_202612271633.uf2（97792 字节）
+SHA256 CD2211B0603FF08D57F5FE6C95F72E3E64EC3CF819CC1BB97B0BF3E7B6138884
