@@ -151,7 +151,9 @@ static void keyboard_task(void)
         if (cfg->cfg1 & CFG1_TOUCH_KEYBOARD) {
             for (unsigned ch = 0; ch < TOUCH_CHANNEL_COUNT; ++ch) {
                 uint8_t index = reverse ? (uint8_t)(31u - ch) : (uint8_t)ch;
-                key_apply((uint8_t)(0x04u + index), touch_emit((uint8_t)ch), now);
+                uint8_t def = (uint8_t)(0x04u + index);
+                key_apply(key_usage_or_default(cfg->key_chuni[ch], def),
+                          touch_emit((uint8_t)ch), now);
             }
         }
     } else if (cfg->mode == MODE_4K) {
@@ -180,7 +182,8 @@ static void keyboard_task(void)
 
     if (cfg->cfg1 & CFG1_AIR_KEYBOARD) {
         for (unsigned i = 0; i < 6; ++i) {
-            key_apply((uint8_t)(0x3Cu + i), air_keys[i], now);   /* F3..F8 */
+            key_apply(key_usage_or_default(cfg->key_air[i], (uint8_t)(0x3Cu + i)),
+                      air_keys[i], now);   /* 默认 F3..F8 */
         }
     }
 

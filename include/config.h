@@ -45,10 +45,13 @@ typedef struct {
     int16_t  height_offset[6];
     uint8_t  light_limit;
     uint8_t  latency;
-    /* 4K / 6K 模式的键盘输出键位(HID Keyboard usage, 0 = 用默认值).
-     * 存在保留区 26..29 / 30..35, 配置面板里可视化改. */
+    /* 4K / 6K / CHUNITHM 32 路 / AIR 的键盘输出键位(HID Keyboard usage, 0 = 用默认值).
+     * 存在保留区: 26..29 key4, 30..35 key6, 36 标记 0x4B, 37..68 key_chuni, 69..74 key_air.
+     * 配置面板里可视化改. */
     uint8_t  key4[4];
     uint8_t  key6[6];
+    uint8_t  key_chuni[32];
+    uint8_t  key_air[6];
     uint8_t  cfg_ver;        /* 读进来的原始 cfgVer, 存回时原样写出去 */
 } nyan_config_t;
 
