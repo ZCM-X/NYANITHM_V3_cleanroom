@@ -69,3 +69,36 @@ marquee_task() 的相位从 now/4（4ms 一格，约 1 秒一圈）改为 now/16
 
 产物：nyanithm_v3_community_beta_202612271633.uf2（97792 字节）
 SHA256 CD2211B0603FF08D57F5FE6C95F72E3E64EC3CF819CC1BB97B0BF3E7B6138884
+
+## 追加：控制面板功能位复核 + Windows 动态照明 / 附加延迟（2026-12-27）
+
+对照控制面板（index.html）把功能位逐个核对了一遍：
+
+| 面板项 | 固件里 | 状态 |
+|---|---|---|
+| 降低缝隙亮度 cfg0 & 0x02 | modes_host_payload() 0xB2 灯帧路径 | 有 |
+| Windows 动态照明 cfg0 & 0x04 | LampArray HID + chunithm_leds_task() 显示路径 | 有，但 HID 协议层是坏的（见下） |
+| 触摸键盘输入 cfg1 & 0x01 | keyboard_task() | 有 |
+| AIR 键盘输入 cfg1 & 0x02 | keyboard_task() F3..F8 | 有 |
+| 手台模式 CHUNITHM/4K/6K | modes.c 三种模式 | 有 |
+| 附加延迟 latency 0..15ms | 只有 config.c 存/取，commands.c 没用过 | 缺，本次补上 |
+
+### Windows 动态照明（LampArray）修了这些
+
+原 lamp.c 只按报告号处理了 1/2/4/5，而且和 Windows 的 HID LampArray 标准报告号对不上：
+
+- 报告 2（LampAttributesRequestReport）返回了属性应答内容，应返回主机请求过的灯号；
+- 报告 3（LampAttributesResponseReport）完全没实现（Windows 实际就用它读每颗灯属性）；
+- 报告 4 通道区偏移写成 2 + count*2，正确固定是 18；
+- 没有 8 颗上限夹取、没有 intensity 通道、没有报告 6 自动模式，报告 4/5 的 GET_FEATURE 空模板也没有；
+- 灯属性应答里灯号写死 0、Level Count/IsProgrammable/InputBinding 全是 0；
+- 动态光显示路径没做"降低缝隙亮度"。
+
+现在按 v2 验证过的实现补齐，modes.c 的灯阵显示路径也补上缝隙降亮。
+
+### 附加延迟
+
+按 v2 的做法补了 1ms 一格、16 格延迟线：主循环每 1ms 推一格，0xB1 回包取第 latency 格；latency == 0 走直通。只延迟滑条 32 路，AIR 位保持实时。
+
+产物：nyanithm_v3_community_beta_202612271642.uf2（99328 字节）
+SHA256 446C1514C67B2ED6D5317DE8BFB2098D5648E8453F54259DDDEDFF9F1B60DB73

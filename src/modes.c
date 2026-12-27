@@ -433,11 +433,17 @@ static void chunithm_leds_task(void)
         if (lamp_is_active()) {
             const uint8_t (*lamp)[3] = lamp_frame();
             uint8_t level = cfg->light_limit;
+            bool gap_dim = (cfg->cfg0 & CFG0_GAP_DIM) != 0;
             for (unsigned i = 0; i < LED_COUNT; ++i) {
-                leds_set(LED_COUNT - 1u - i,
-                         scale8(lamp[i][0], level),
-                         scale8(lamp[i][1], level),
-                         scale8(lamp[i][2], level));
+                uint8_t r = scale8(lamp[i][0], level);
+                uint8_t g = scale8(lamp[i][1], level);
+                uint8_t b = scale8(lamp[i][2], level);
+                if (gap_dim && (i & 1u) != 0u) {
+                    r >>= 2;
+                    g >>= 2;
+                    b >>= 2;
+                }
+                leds_set(LED_COUNT - 1u - i, r, g, b);
             }
         }
         return;

@@ -63,6 +63,82 @@ static void cdc_write_all(const uint8_t *data, uint16_t len)
     tud_cdc_write_flush();
 }
 
+static void build_input_report(uint8_t report[33])
+{
+    uint8_t *out = report;
+#if NYAN_CDC_HYBRID
+    /* 混合口径: 按下报真实强度, 松开报 0; 保持/桥接期间给活底, 免得游戏侧当松手 */
+    for (unsigned i = 0; i < 32u; ++i) {
+        if (!touch_emit((uint8_t)i)) {
+            out[i] = 0u;
+        } else {
+            uint8_t v = touch_data[i];
+            out[i] = (v > (uint8_t)NYAN_CDC_FLOOR) ? v : (uint8_t)NYAN_CDC_FLOOR;
+        }
+    }
+#elif NYAN_CDC_BINARY
+    /* 送判定后的按键状态 0/128 */
+    for (unsigned i = 0; i < 32u; ++i) {
+        out[i] = touch_emit((uint8_t)i) ? (uint8_t)NYAN_CDC_PRESS_VALUE : 0u;
+    }
+#else
+    /* 模拟量口径(默认):
+     *   判定为按下 -> 报强度, 但**至少 NYAN_CDC_ANALOG_FLOOR(96)**
+     *   没判定按下 -> 报 0
+     * 为什么要那个地板: 老固件报的是 0/128, 游戏侧阈值设 60 照样能过.
+     * 只报模拟强度时, 轻按只有 46~59, 阈值 60 就会"打不上".
+     * 加地板以后, 游戏侧阈值只要 <=96 都等价, 手感不再被阈值绑架;
+     * 强按仍然能报 100~254, 力度信息还在. 蹭/靠近因为没判定按下, 一律报 0. */
+    for (unsigned i = 0; i < 32u; ++i) {
+        if (!touch_emit((uint8_t)i)) {
+            out[i] = 0u;
+            continue;
+        }
+        uint8_t v = touch_data[i];
+        out[i] = (v > (uint8_t)NYAN_CDC_ANALOG_FLOOR) ? v
+                                                      : (uint8_t)NYAN_CDC_ANALOG_FLOOR;
+    }
+#endif
+    out[32] = air_bitmap();
+}
+
+/* ---------- 附加延迟 (配置 latency: 0~15 毫秒) ----------
+ * 控制面板里有"附加延迟"滑条, 但 v3 只把 latency 存进配置, 从来没用过 ——
+ * 等于这个旋钮是摆设. 这里按 v2 的做法: 1ms 一格延迟线, 第 latency 格的旧值.
+ * 延迟线在主循环里每 1ms 推一格, 与 0xB1 被问的频率无关. */
+#define INPUT_LAT_DEPTH 16u
+
+static uint8_t  input_lat_line[INPUT_LAT_DEPTH][33];
+static uint32_t input_lat_last_ms = 0u;
+static bool     input_lat_have = false;
+
+static void input_latency_tick(void)
+{
+    uint32_t now = to_ms_since_boot(get_absolute_time());
+    if (input_lat_have && (now - input_lat_last_ms) < 1u) {
+        return;
+    }
+    input_lat_have = true;
+    input_lat_last_ms = now ? now : 1u;
+    for (unsigned i = INPUT_LAT_DEPTH - 1u; i > 0u; --i) {
+        memcpy(input_lat_line[i], input_lat_line[i - 1u], sizeof(input_lat_line[0]));
+    }
+    build_input_report(input_lat_line[0]);
+}
+
+static void input_report_delay(uint8_t out[33])
+{
+    uint8_t lat = config_get()->latency;
+    if (lat == 0u || !input_lat_have) {
+        build_input_report(out);
+        return;
+    }
+    if (lat >= INPUT_LAT_DEPTH) {
+        lat = (uint8_t)(INPUT_LAT_DEPTH - 1u);
+    }
+    memcpy(out, input_lat_line[lat], 33u);
+}
+
 static void execute(uint8_t command)
 {
     switch (command) {
@@ -79,40 +155,7 @@ static void execute(uint8_t command)
     }
     case CMD_GET_INPUT: {
         uint8_t report[33];
-#if NYAN_CDC_HYBRID
-        /* 混合口径: 按下报真实强度, 松开报 0; 保持/桥接期间给活底, 免得游戏侧当松手 */
-        for (unsigned i = 0; i < 32u; ++i) {
-            if (!touch_emit((uint8_t)i)) {
-                report[i] = 0u;
-            } else {
-                uint8_t v = touch_data[i];
-                report[i] = (v > (uint8_t)NYAN_CDC_FLOOR) ? v : (uint8_t)NYAN_CDC_FLOOR;
-            }
-        }
-#elif NYAN_CDC_BINARY
-        /* 送判定后的按键状态 0/128 */
-        for (unsigned i = 0; i < 32u; ++i) {
-            report[i] = touch_emit((uint8_t)i) ? (uint8_t)NYAN_CDC_PRESS_VALUE : 0u;
-        }
-#else
-        /* 模拟量口径(默认):
-         *   判定为按下 -> 报强度, 但**至少 NYAN_CDC_ANALOG_FLOOR(96)**
-         *   没判定按下 -> 报 0
-         * 为什么要那个地板: 老固件报的是 0/128, 游戏侧阈值设 60 照样能过.
-         * 只报模拟强度时, 轻按只有 46~59, 阈值 60 就会"打不上".
-         * 加地板以后, 游戏侧阈值只要 <=96 都等价, 手感不再被阈值绑架;
-         * 强按仍然能报 100~254, 力度信息还在. 蹭/靠近因为没判定按下, 一律报 0. */
-        for (unsigned i = 0; i < 32u; ++i) {
-            if (!touch_emit((uint8_t)i)) {
-                report[i] = 0u;
-                continue;
-            }
-            uint8_t v = touch_data[i];
-            report[i] = (v > (uint8_t)NYAN_CDC_ANALOG_FLOOR) ? v
-                                                             : (uint8_t)NYAN_CDC_ANALOG_FLOOR;
-        }
-#endif
-        report[32] = air_bitmap();
+        input_report_delay(report);
         cdc_write_all(report, sizeof(report));
         break;
     }
@@ -199,6 +242,8 @@ static void execute(uint8_t command)
 
 void commands_poll(void)
 {
+    input_latency_tick();
+
     if (state != 0u) {
         uint32_t now = to_ms_since_boot(get_absolute_time());
         if (!tud_cdc_connected() ||
