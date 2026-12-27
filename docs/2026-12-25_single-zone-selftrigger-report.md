@@ -62,41 +62,10 @@ SHA256 583F43BAA64E6476AA0AA07A715D48775300DCF49923E5CAC781D62C606EC262
 0xBE → NYAN-V3 community beta_202612251527
 ```
 
-## 追加：面板显示 0 区数值 0 / 68 / 78 一直跳
-
-`value = (raw - base - noise) >> 5`，所以 68/78 对应 **raw 比基线高 2200~2500 计数**。
-
-排查到的机制（重写时丢掉的旧版保护）：
-
-- 重写版里 `vmin` / `vmax` 在每轮判定里**无条件**接受新低/新高（旧版 `vmin` 要连续 3
-  帧、`vmax` 有 100 计数死区）。
-- 某一路有大幅噪声毛刺时：`vmin` 被单次毛刺拉低 → `span = vmax - vmin` 变大 →
-  `lim = vmin + 30% * span` 被拉低 → **基线被这个上限一路往下拽** → 差值涨到 ~2200
-  → 判定为按下 → 兜底后基线重定回 raw → 再被拽下去 → **0 / 68 / 78 循环跳**。
-- 旧版还有一条 `idle_frames > 300` 时 `vmin` 慢慢回涨，重写也丢了。
-
-修复（本次）：
-- `vmin` 必须**连续 3 个新样本**都在往下才更新（按样本序号计，不是按 3ms 判定次数）；
-- `vmax` 恢复 +100 死区；
-- 恢复空闲时 `vmin` 缓慢回涨；
-- 标定时 `vmin = 该路 cal_min`、`vmax = mean + NYAN_SPAN_DEFAULT`（不再等于 mean）。
-
-产物：
-
-```
-nyanithm_v3_community_beta_202612251539.uf2   97792 字节
-SHA256 67DF7000A9D5EFF907A64A8F96C513BF5C38C27295BE947DF368C078E9F4D1E8
-0xBE → NYAN-V3 community beta_202612251539
-```
-
 ## 追加：跑马灯 / 空闲彩虹速度起飞（2026-12-27）
 
-12-24 给 AIR 加了 10ms 节流后主循环快了一截，而 ainbow_task() 是按"每 5 次主循环
-推进一格"计数的 —— 循环快了彩虹就跟着飞。改为按时间推进（NYAN_RAINBOW_STEP_MS，20ms）。
-marquee_task() 的相位从 
-ow/4（4ms 一格，约 1 秒一圈）改为 
-ow/16（16ms 一格，约 4 秒一圈）。
+12-24 给 AIR 加了 10ms 节流后主循环快了一截，而 rainbow_task() 是按每 5 次主循环推进一格计数的 —— 循环快了彩虹就跟着飞。改为按时间推进（NYAN_RAINBOW_STEP_MS，20ms）。
+marquee_task() 的相位从 now/4（4ms 一格，约 1 秒一圈）改为 now/16（16ms 一格，约 4 秒一圈）。
 
-产物：
-yanithm_v3_community_beta_202612271633.uf2（97792 字节）
+产物：nyanithm_v3_community_beta_202612271633.uf2（97792 字节）
 SHA256 CD2211B0603FF08D57F5FE6C95F72E3E64EC3CF819CC1BB97B0BF3E7B6138884
