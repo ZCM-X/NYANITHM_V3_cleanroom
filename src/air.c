@@ -49,7 +49,6 @@ static uint32_t last_sample_ms[AIR_SENSOR_COUNT];
 static uint32_t arm_ms[AIR_SENSOR_COUNT];
 static uint32_t revive_ms[AIR_SENSOR_COUNT];
 static uint8_t revive_tries[AIR_SENSOR_COUNT];
-static uint32_t last_air_update_ms;
 
 /* 每个档位自己的输出状态与翻转计时(去抖用) */
 
@@ -78,7 +77,6 @@ static bool air_boot_sensor(unsigned index)
 
 void air_init(void)
 {
-    last_air_update_ms = 0u;
     vl53_bus_init();
     sleep_ms(AIR_BOOT_SETTLE_MS);
 
@@ -132,11 +130,6 @@ static void air_revive_check(uint32_t now)
 void air_update(void)
 {
     uint32_t now = to_ms_since_boot(get_absolute_time());
-    if (last_air_update_ms != 0u &&
-        (now - last_air_update_ms) < 10u) {
-        return;
-    }
-    last_air_update_ms = now;
 
     const nyan_config_t *cfg = config_get();
 

@@ -171,3 +171,15 @@ vmin/vmax 三样本确认 + 空闲回涨）从主线撤掉，触控判定回到 
 
 产物：nyanithm_v3_community_beta_202612271929.uf2（99840 字节）
 SHA256 DDEE020DBE7D88A3340E76F42397049545CE3FD0CE76E1820226F106DFE02630
+
+## 追加：AIR 延迟修复（2026-12-27）
+
+反馈：AIR 判定全是 late。查到两处 v3 自己加的延迟（v2 原版没有）：
+
+1. `air_update()` 里 12-24 加的 10ms 轮询节流 —— 轮询 ToF 每 10ms 才看一次，
+   采样晚最多 10ms。撤掉，回到 v2 的"每圈轮询"。
+2. `0xB1` 的"附加延迟"延迟线把第 33 字节（AIR 位图）也一起延迟了；
+   v2 里只有 32 路滑条走延迟线，AIR 是实时的。现在改成 32 路延迟、AIR 位实时取 `air_bitmap()`。
+
+产物：nyanithm_v3_community_beta_202612272152.uf2（99328 字节）
+SHA256 6810BAB7C20EEEED0C62326905B19BD3EC6EF6D4F6A654EFC1293F11BD09523B

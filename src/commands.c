@@ -136,7 +136,9 @@ static void input_report_delay(uint8_t out[33])
     if (lat >= INPUT_LAT_DEPTH) {
         lat = (uint8_t)(INPUT_LAT_DEPTH - 1u);
     }
-    memcpy(out, input_lat_line[lat], 33u);
+    /* 附加延迟只延迟 32 路滑条(与 v2 一致); AIR 位保持实时, 否则 AIR 会被一起拖 late. */
+    memcpy(out, input_lat_line[lat], 32u);
+    out[32] = air_bitmap();
 }
 
 static void execute(uint8_t command)
