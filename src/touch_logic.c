@@ -482,18 +482,12 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
                     assist = true;
                 }
 
-                /* 起手双通道:
-                 *   强信号 v >= FAST_VALUE        -> 立刻判(硬拍不吃延迟)
-                 *   弱信号 v >= PRESS_VALUE       -> 要求**上一个样本**也过门限
-                 * 后者专治"手指刚靠近/一蹭"那一帧的弱信号(表现为提前绿、容易蹭).
-                 * 注意确认必须按"样本"算, 不能按判定次数算: 3ms 一次的判定里
-                 * 同一路样本可能被看两三次, 按次数算就等于没确认. */
+                /* 单样本起手: 新样本过 PRESS 门限就立刻判.
+                 * 之前弱信号还要求"上一个样本也过门限", 而 PSoC 一路样本周期约 11ms,
+                 * 等于每次轻拍都晚 ~11ms -> 游戏里一片 LATE. */
                 const bool is_new = (tl->seq[i] != tl->seq_seen[i]);
-                const uint8_t vp = tl->value_prev[i];
-                const bool strong = (v >= (uint8_t)NYAN_FAST_VALUE);
-                const bool weak_confirmed = (v >= (uint8_t)NYAN_PRESS_VALUE) &&
-                                            (vp >= (uint8_t)NYAN_PRESS_VALUE);
-                if (strong || weak_confirmed || assist) {
+                const bool pressed = (v >= (uint8_t)NYAN_PRESS_VALUE);
+                if (pressed || assist) {
                     tl->on[i] = true;
                     tl->assisted[i] = assist;
                     tl->rel_ms[i] = 0u;
@@ -647,11 +641,12 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
             span = (int32_t)NYAN_SPAN_DEFAULT;
         }
         const int32_t lim = (int32_t)tl->vmin[i] + (span * (int32_t)NYAN_BASE_LIMIT_PCT) / 100;
-        if ((int32_t)tl->base[i] > lim) {
+        /* 钳制只准把基线往下压到"仍不低于当前 raw"的位置(lim >= raw).
+         * 若 lim 掉到 raw 下面(说明 vmin/量程是陈旧数据), 这条不许生效 —— 否则
+         * 基线被一路拖到 raw 底下, 差值自己涨过门限 -> 卡键 / 某个区一直触发.
+         * 这是"粘键"的根: 基线只允许被跟随环(带宽内 1/64)和校准/兜底改, 不准被钳制拖走. */
+        if (lim >= (int32_t)tl->raw[i] && (int32_t)tl->base[i] > lim) {
             tl->base[i] = (uint16_t)(tl->base[i] - (uint16_t)((tl->base[i] - lim + 3) / 4));
-        }
-        if ((int32_t)tl->base[i] < (int32_t)tl->vmin[i]) {
-            tl->base[i] = tl->vmin[i];
         }
     }
 

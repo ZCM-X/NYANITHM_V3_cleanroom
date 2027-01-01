@@ -222,3 +222,22 @@ SHA256 1CEE093760EB6E49A3D9C12239AD95654E9F0A1444F87390E1429E8C57BC48BA
 
 产物：nyanithm_v3_community_beta_202701011413.uf2（102400 字节）
 SHA256 8410D13C64CA7150E4A8380BD4D67F8A0C53D47A39AE9FF20128CE13340DFFA7
+
+## 追加：粘键根治 + 延迟优化（2027-01-01 14:55）
+
+**粘键根治（基线钳制）**
+`lim = vmin + 30%·span` 的钳制以前无条件把 `base > lim` 的基线往 lim 拽；
+当 vmin/量程是陈旧数据时 lim 会掉到 raw 底下，基线被一路拖低 → 差值自己涨过门限
+→ 卡键 / 某个区一直触发。
+修复：钳制只在 `lim >= raw` 时生效（目标仍不低于当前 raw），并且去掉
+`base < vmin → base = vmin` 的地板线。基线此后只由跟随环（噪声+200 带宽内 1/64）、
+校准、硬兜底修改，不会再被钳制拖走。vmin/vmax 的 3 样本确认 / +100 死区 / 空闲回涨保留。
+
+**LATE 修复**
+- 原来弱信号起手要"上一个样本也过门限"：PSoC 一路样本周期约 11ms，等于每次轻拍
+  都晚 ~11ms。改成单样本起手：`v >= PRESS_VALUE` 立即判（`NYAN_FAST_VALUE` 不再作为
+  起手门限，强/弱统一）。
+- 判定节流 `NYAN_FRAME_MIN_MS` 从 3ms 降到 1ms（延迟上限 3ms → 1ms）。
+
+产物：nyanithm_v3_community_beta_202701011455.uf2（102400 字节）
+SHA256 F281EF15D355A85E4F0C7C28C862F4DCDC9F3FC4856BD932147902B598B90F2A
