@@ -5,7 +5,7 @@ Nyanithm（中二节奏手台）**v3 硬件**固件。触摸判定整层重写�
 
 - MCU：RP2040（Pico SDK 2.2.0，`arm-none-eabi-gcc`）
 - 触摸板：UART 输入，`0xBB + 通道号 + 16bit` 帧，32 通道（16 列 × 上下两排）
-- AIR：VL53L0X × 5，PCA954x 多路切换
+- AIR：VL53L0X × 6，PCA954x 多路切换
 - 灯：WS2812（主灯 30 颗 + 状态灯 1 颗）
 
 ## 只有一个固件
@@ -41,6 +41,11 @@ nyanithm_v3_community_<构建号>.uf2
 - 滑动跟随的佐证必须是**自己按出来的**通道（`assisted` 标记），被跟随点亮的路不能当佐证
   → 链条结构上走不出第二跳
 - 粘键双兜底：强度落在迟滞带（26~45）持续 400ms 强制松手并重定基线；连续按住 15s 强制松手
+- 动态基线：未冻结通道在 `|raw - 基线| ≤ noise + 200` 内每 3ms 跟 `diff/64`（至少 ±1）；
+  `lim = vmin + 30%·(vmax−vmin)` 钳制；vmin 连续 3 个新样本才下探、vmax +100 死区、
+  空闲 vmin 回涨、标定 vmin=cal_min / vmax=mean+3000
+- 每通道阈值 `threshold[32]`（判定时从 value 减掉）；拍缝优化（cfg1 bit4，官方算法）：
+  相邻/隔一格强度差 <10 且两路和 > threshold_mg 时本路 +20（上限 255）
 
 ## AIR
 
@@ -49,14 +54,21 @@ nyanithm_v3_community_<构建号>.uf2
 
 ## 配置块
 
+对齐官方 v3 的 128 字节布局：
+
 ```
 [0]magic [1]cfgVer [2]hwVer [3..6]cfg0..3 [7]mode
 [8..9]airMax  [10..11]airMin
 [12..23] heightOffset[6]
-[24]lightLimit  [25]latency  [26..126]reserved  [127]xor
+[24]lightLimit  [25]latency
+[26..57] threshold[32]   [58] threshold_mg
+[59..106] 按键映射（59..62 key4、63..68 key6、69..100 key_chuni、101..106 key_air）
+[107] 按键映射标记 0x4B
+[127]xor
 ```
 
-存储位置 `0x101FF000`（flash 最后 4KB，16 页 × 256 轮转）。
+存储位置 `0x101FC000`（flash 末尾往前 4 个扇区中的前 2 个 = 8KB，32 页 × 256 轮转，写满整区擦除）。
+旧位置 `0x101FF000`（16 页）只在开机时读一次做迁移；`0xB5` 擦除两处。
 `cfgVer` 接受 `0x03` 与 `0x04`，存回时保留原样。
 
 ## CDC 命令
