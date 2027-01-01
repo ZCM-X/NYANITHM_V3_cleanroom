@@ -363,6 +363,45 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
         tl->value[i] = sample_valid ? delta_to_value(tl, i, d[i]) : 0u;
     }
 
+    /* ---- 2b. 拍缝优化(官方算法, cfg1 bit4 / threshold_mg) ----
+     * 官方 psoc.cpp: 相邻一格或隔一格的强度接近(差<10)且和 > threshold_mg 时,
+     * 给本路 +20 —— 补"手指压在拍缝上左右两路各分一半"的那一下. */
+    if (tl->merge_gap) {
+        for (unsigned i = 0; i + 2u < TL_CH; ++i) {
+            const uint8_t a = tl->value[i];
+            uint8_t b = tl->value[i + 1u];
+            bool merged = false;
+            if ((unsigned)a + (unsigned)b > (unsigned)tl->thr_mg) {
+                const bool close = (a > b) ? ((unsigned)(a - b) < 10u)
+                                           : ((unsigned)(b - a) < 10u);
+                if (close) {
+                    tl->value[i] = (uint8_t)(((unsigned)a + 20u > 255u)
+                                                 ? 255u : (unsigned)a + 20u);
+                    merged = true;
+                }
+            }
+            if (!merged) {
+                b = tl->value[i + 2u];
+                if ((unsigned)a + (unsigned)b > (unsigned)tl->thr_mg) {
+                    const bool close = (a > b) ? ((unsigned)(a - b) < 10u)
+                                               : ((unsigned)(b - a) < 10u);
+                    if (close) {
+                        tl->value[i] = (uint8_t)(((unsigned)a + 20u > 255u)
+                                                     ? 255u : (unsigned)a + 20u);
+                    }
+                }
+            }
+        }
+    }
+    /* 每通道阈值(官方 threshold[32]): 从 value 里减掉, 不够减归零 */
+    for (unsigned i = 0; i < TL_CH; ++i) {
+        if (tl->value[i] > tl->thr[i]) {
+            tl->value[i] = (uint8_t)(tl->value[i] - tl->thr[i]);
+        } else {
+            tl->value[i] = 0u;
+        }
+    }
+
     /* ---- 3. 环境帧: 整板共模跳变 ----
      * 判据: 未按通道的差值中值够大, 且大部分未按通道都贴着这个中值(一起跳的).
      * 这是环境, 不是按键: 只搬基线(量程上下限一起搬), 本帧不跑状态机. */
@@ -718,4 +757,14 @@ void tl_force_polarity(tl_t *tl, uint8_t pol)
 void tl_set_backpalm_scope(tl_t *tl, uint32_t mask)
 {
     tl->backpalm_scope = mask;
+}
+
+void tl_set_thresholds(tl_t *tl, const uint8_t thr[TL_CH],
+                       uint8_t thr_mg, bool merge_gap)
+{
+    for (unsigned i = 0; i < TL_CH; ++i) {
+        tl->thr[i] = (thr != NULL) ? thr[i] : 0u;
+    }
+    tl->thr_mg = thr_mg;
+    tl->merge_gap = merge_gap;
 }

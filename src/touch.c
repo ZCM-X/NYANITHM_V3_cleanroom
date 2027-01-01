@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "board.h"
+#include "config.h"
 #include "hardware/gpio.h"
 #include "hardware/irq.h"
 #include "hardware/sync.h"
@@ -107,6 +108,13 @@ void touch_reset(void)
 void touch_update(void)
 {
     uint32_t now = to_ms_since_boot(get_absolute_time());
+
+    /* 每通道阈值(官方 threshold[32]) + 拍缝优化参数: 每圈从配置同步, 面板改完立即生效 */
+    {
+        const nyan_config_t *cfg = config_get();
+        tl_set_thresholds(&tl, cfg->threshold, cfg->threshold_mg,
+                          (cfg->cfg1 & CFG1_ENABLE_MERGE_GAP) != 0u);
+    }
 
     /* fresh 是 IRQ 里置位的; 取走它必须原子, 否则会漏掉同一瞬间到达的那一路,
      * 那一帧就永远收不齐. 临界区只有几条指令, 不会丢 UART 数据(有 32 字节 FIFO). */

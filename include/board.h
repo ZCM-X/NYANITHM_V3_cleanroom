@@ -30,14 +30,17 @@
 #define AIR_MUX_ADDRESS         0x70u
 #define AIR_SENSOR_ADDRESS      0x29u
 
-/* 配置存 flash 最后 4KB(v2/v3 原厂就在这里, 16 页 x 256 轮转).
- * 净室版原来写成 0x101FC000 / 32 槽 —— 和原厂固件完全是两个地方, 等于
- * "自己的固件永远读不到机器上真实的 airMin/airMax", 一直用默认 55/255,
- * AIR 判定带落在错的高度上 -> 乱出档、抖. */
-#define CONFIG_FLASH_BASE       0x101FF000u
+/* 配置存储对齐官方 v3: flash 末尾往前 4 个扇区中的前 2 个扇区(8KB), 32 页 x 256 轮转.
+ *  (之前按 v2 写在 0x101FF000/16 页 —— 和官方 v3 不互通; 旧位置的配置上电时读一次迁移.) */
+#define CONFIG_FLASH_BASE       0x101FC000u
 #define CONFIG_FLASH_OFFSET     (CONFIG_FLASH_BASE - 0x10000000u)
 #define CONFIG_SLOT_STRIDE      0x100u
-#define CONFIG_SLOT_COUNT       16u
+#define CONFIG_SLOT_COUNT       32u
+#define CONFIG_FLASH_BYTES      (2u * 0x1000u)   /* 2 个扇区 */
+/* 旧版(v2 位置)配置, 只读不写, 用于迁移 */
+#define CONFIG_LEGACY_BASE      0x101FF000u
+#define CONFIG_LEGACY_OFFSET    (CONFIG_LEGACY_BASE - 0x10000000u)
+#define CONFIG_LEGACY_SLOTS     16u
 
 /*
  * 触摸板几何: 16 列, 每列上下两个电极(上排 = 偶数列, 下排 = 奇数列).

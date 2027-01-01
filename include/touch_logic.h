@@ -55,6 +55,9 @@ typedef struct {
     /* ---- 基线 / 量程 ---- */
     uint16_t base[TL_CH];
     uint16_t noise[TL_CH];
+    uint8_t  thr[TL_CH];       /* 每通道阈值(官方 threshold[32]), 判定时从 value 减掉 */
+    uint8_t  thr_mg;           /* 拍缝合并阈值(官方 threshold_mg) */
+    bool     merge_gap;        /* 拍缝优化开关(cfg1 bit4) */
     uint16_t vmin[TL_CH];
     uint16_t vmax[TL_CH];
     uint8_t  low_cnt[TL_CH];   /* vmin 向下确认计数: 必须连续 3 次新低才算, 单次毛刺不算 */
@@ -118,5 +121,8 @@ uint16_t tl_baseline(const tl_t *tl, uint8_t ch);
 uint8_t  tl_polarity(const tl_t *tl);
 void     tl_force_polarity(tl_t *tl, uint8_t pol);
 void     tl_set_backpalm_scope(tl_t *tl, uint32_t mask);
+/* 每通道阈值 + 拍缝优化参数(官方配置字段), 每次 config 更新时同步 */
+void     tl_set_thresholds(tl_t *tl, const uint8_t thr[TL_CH],
+                           uint8_t thr_mg, bool merge_gap);
 
 #endif /* NYAN_TOUCH_LOGIC_H */

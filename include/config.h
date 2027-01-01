@@ -21,19 +21,23 @@
 #define CFG1_TOUCH_KEYBOARD     0x01u   /* 触摸当键盘 */
 #define CFG1_AIR_KEYBOARD       0x02u   /* AIR 当键盘 */
 #define CFG1_REVERSE_TOUCH      0x04u   /* 触摸方向左右翻转 */
+#define CFG1_ENABLE_IIR         0x08u   /* 触摸 IIR 滤波(官方位, 暂未实现) */
+#define CFG1_ENABLE_MERGE_GAP   0x10u   /* 拍缝优化(官方算法) */
 
 /* control mode */
 #define MODE_CHUNITHM           0u
 #define MODE_4K                 1u
 #define MODE_6K                 2u
 
-/* 128 字节配置块布局(v3, 按出厂行为):
+/* 128 字节配置块布局(对齐官方 v3):
  *   [0]magic [1]cfgVer [2]hwVer [3]cfg0 [4]cfg1 [5]cfg2 [6]cfg3 [7]mode
  *   [8..9]airMax  [10..11]airMin
- *   [12..23] heightOffset[6]   ← v3 是 6 个(出厂配置 #12/#14/#16/#18/#20 之后还有 #22)
- *   [24]lightLimit [25]latency [26..126]reserved [127]xor
- * 注意: v2 是 5 个偏移 + 亮度@22, 两者不同! 之前照 v2 改过一次,
- * 结果亮度读成 heightOffset[5] 的低字节 -> 灯全灭且调不回来. */
+ *   [12..23] heightOffset[6]
+ *   [24]lightLimit [25]latency
+ *   [26..57] threshold[32]  [58]threshold_mg   ← 官方字段
+ *   [59..126] reserved[68]  ← 按键映射放在这里: 59..62 key4, 63..68 key6,
+ *                               69..100 key_chuni, 101..106 key_air, 107 标记 0x4B
+ *   [127]xor */
 typedef struct {
     uint8_t  cfg0;
     uint8_t  cfg1;
@@ -45,9 +49,10 @@ typedef struct {
     int16_t  height_offset[6];
     uint8_t  light_limit;
     uint8_t  latency;
+    uint8_t  threshold[32];  /* 每通道阈值(官方 26..57), 判定时从 value 里减掉 */
+    uint8_t  threshold_mg;   /* 拍缝合并阈值(官方 58) */
     /* 4K / 6K / CHUNITHM 32 路 / AIR 的键盘输出键位(HID Keyboard usage, 0 = 用默认值).
-     * 存在保留区: 26..29 key4, 30..35 key6, 36 标记 0x4B, 37..68 key_chuni, 69..74 key_air.
-     * 配置面板里可视化改. */
+     * 存在保留区 59..106, 标记在 107 (旧版 26..74 + 36 标记的配置会读时迁移). */
     uint8_t  key4[4];
     uint8_t  key6[6];
     uint8_t  key_chuni[32];

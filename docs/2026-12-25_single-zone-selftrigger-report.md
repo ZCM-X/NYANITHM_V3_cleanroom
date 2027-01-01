@@ -202,3 +202,23 @@ SHA256 6810BAB7C20EEEED0C62326905B19BD3EC6EF6D4F6A654EFC1293F11BD09523B
 
 产物：nyanithm_v3_community_beta_202612301126.uf2（100864 字节）
 SHA256 1CEE093760EB6E49A3D9C12239AD95654E9F0A1444F87390E1429E8C57BC48BA
+
+## 追加：对齐官方 V3 配置 + 拍缝优化（2027-01-01）
+
+对照官方 V3 源码（psoc.cpp / controller_config.cpp / nyanithm_shared.h）：
+
+- **配置布局改成官方的**：
+  - 26..57 = threshold[32]，58 = threshold_mg（官方字段）
+  - 59..106 放我们的按键映射（59..62 key4、63..68 key6、69..100 key_chuni、101..106 key_air），
+    标记 0x4B 在 107；旧的 26..74 + 36 标记配置读时自动迁移
+  - cfg1 位补充：bit3 IIR（官方位，暂未实现）、bit4 拍缝优化
+- **配置存储也改成官方的**：0x101FC000 起 32 页 × 256（擦 2 个扇区 = 8KB）；
+  旧位置 0x101FF000（16 页）在上电时读一次迁移，0xB5 两个位置都擦
+- **拍缝优化（官方算法）**：cfg1 bit4 打开；相邻/隔一格强度差 <10 且两路之和 > threshold_mg
+  时给本路 value +20（上限 255）。阈值从 value 里减掉（threshold[32]）。
+- **动态基线**：本来就是我们的功能（baseline 每 3ms 判定时在 noise+200 带宽内 1/64 跟随，
+  加 30% 量程钳制 + vmin/vmax 防护）——官方是开机一次性基线，冬天温度漂了会粘键，
+  我们这套不受影响；这次没改。
+
+产物：nyanithm_v3_community_beta_202701011413.uf2（102400 字节）
+SHA256 8410D13C64CA7150E4A8380BD4D67F8A0C53D47A39AE9FF20128CE13340DFFA7

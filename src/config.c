@@ -68,19 +68,37 @@ static void raw_unpack(const uint8_t raw[CONFIG_SIZE], nyan_config_t *cfg)
     }
     cfg->light_limit = raw[24];
     cfg->latency = raw[25];
+    /* 官方字段: 26..57 threshold[32], 58 threshold_mg */
+    cfg->threshold_mg = raw[58];
+    for (unsigned i = 0; i < 32u; ++i) {
+        cfg->threshold[i] = raw[26u + i];
+    }
+    /* 按键映射: 新位置 (保留区 59..106, 标记 107); 旧位置 (26..74, 标记 36) 读时迁移 */
     {
-        const bool keymap_ok = (raw[36] == CONFIG_KEYMAP_MAGIC);
+        const bool keymap_new = (raw[107] == CONFIG_KEYMAP_MAGIC);
+        const bool keymap_old = (!keymap_new && raw[36] == CONFIG_KEYMAP_MAGIC);
+        if (keymap_old) {
+            /* 旧布局下 26..57 是键位不是阈值 -> 阈值按 0 处理 */
+            for (unsigned i = 0; i < 32u; ++i) {
+                cfg->threshold[i] = 0u;
+            }
+            cfg->threshold_mg = 30u;
+        }
         for (unsigned i = 0; i < 4u; ++i) {
-            cfg->key4[i] = keymap_ok ? raw[26u + i] : 0u;
+            cfg->key4[i] = keymap_new ? raw[59u + i]
+                                       : (keymap_old ? raw[26u + i] : 0u);
         }
         for (unsigned i = 0; i < 6u; ++i) {
-            cfg->key6[i] = keymap_ok ? raw[30u + i] : 0u;
+            cfg->key6[i] = keymap_new ? raw[63u + i]
+                                       : (keymap_old ? raw[30u + i] : 0u);
         }
         for (unsigned i = 0; i < 32u; ++i) {
-            cfg->key_chuni[i] = keymap_ok ? raw[37u + i] : 0u;
+            cfg->key_chuni[i] = keymap_new ? raw[69u + i]
+                                            : (keymap_old ? raw[37u + i] : 0u);
         }
         for (unsigned i = 0; i < 6u; ++i) {
-            cfg->key_air[i] = keymap_ok ? raw[69u + i] : 0u;
+            cfg->key_air[i] = keymap_new ? raw[101u + i]
+                                          : (keymap_old ? raw[69u + i] : 0u);
         }
     }
     cfg->cfg_ver = raw[1];
@@ -113,19 +131,23 @@ static void raw_pack(const nyan_config_t *cfg, uint8_t raw[CONFIG_SIZE])
     }
     raw[24] = cfg->light_limit;
     raw[25] = cfg->latency;
+    for (unsigned i = 0; i < 32u; ++i) {
+        raw[26u + i] = cfg->threshold[i];
+    }
+    raw[58] = cfg->threshold_mg;
     for (unsigned i = 0; i < 4u; ++i) {
-        raw[26u + i] = cfg->key4[i];
+        raw[59u + i] = cfg->key4[i];
     }
     for (unsigned i = 0; i < 6u; ++i) {
-        raw[30u + i] = cfg->key6[i];
+        raw[63u + i] = cfg->key6[i];
     }
     for (unsigned i = 0; i < 32u; ++i) {
-        raw[37u + i] = cfg->key_chuni[i];
+        raw[69u + i] = cfg->key_chuni[i];
     }
     for (unsigned i = 0; i < 6u; ++i) {
-        raw[69u + i] = cfg->key_air[i];
+        raw[101u + i] = cfg->key_air[i];
     }
-    raw[36] = CONFIG_KEYMAP_MAGIC;
+    raw[107] = CONFIG_KEYMAP_MAGIC;
     uint8_t x = 0;
     for (unsigned i = 0; i < CONFIG_SIZE - 1u; ++i) {
         x ^= raw[i];
@@ -140,6 +162,7 @@ static void config_defaults(nyan_config_t *cfg)
     cfg->air_max = 255u;
     cfg->air_min = 55u;
     cfg->light_limit = 255u;
+    cfg->threshold_mg = 30u;
     cfg->cfg_ver = CONFIG_VERSION;
 }
 
@@ -148,8 +171,8 @@ void config_init(void)
     config_defaults(&g_cfg);
     g_has_saved = false;
 
-    /* 原厂同款扫描: 从第 0 页往后, 遇到第一个坏页就停, 取最后一张好页.
-     * (原厂就是"顺序写、顺序读、读到坏页为止", 不靠计数器.) */
+    /* 官方同款扫描: 从第 0 页往后, 遇到第一个坏页就停, 取最后一张好页.
+     * (官方就是"顺序写、顺序读、读到坏页为止", 不靠计数器.) */
     bool found = false;
     for (unsigned i = 0; i < CONFIG_SLOT_COUNT; ++i) {
         if (!raw_valid(slot_ptr(i))) {
@@ -157,6 +180,26 @@ void config_init(void)
         }
         g_slot = (uint8_t)i;
         found = true;
+    }
+    if (!found) {
+        /* 旧版(v2 位置 0x101FF000 / 16 页)配置迁移: 读一次, 下次保存写到官方位置 */
+        for (unsigned i = 0; i < CONFIG_LEGACY_SLOTS; ++i) {
+            const uint8_t *p = (const uint8_t *)(CONFIG_LEGACY_BASE +
+                                                 (uintptr_t)i * CONFIG_SLOT_STRIDE);
+            if (!raw_valid(p)) {
+                break;
+            }
+            memcpy(g_raw, p, CONFIG_SIZE);
+            g_have_raw = true;
+            raw_unpack(p, &g_cfg);
+            g_ver = g_cfg.cfg_ver;
+            found = true;
+        }
+        if (found) {
+            g_has_saved = false;   /* 下次保存写官方区, 从第 0 页重来 */
+            g_slot = 0;
+            return;
+        }
     }
     if (found) {
         memcpy(g_raw, slot_ptr(g_slot), CONFIG_SIZE);
@@ -198,13 +241,13 @@ void config_save(void)
     memset(page, 0xFF, sizeof(page));
     raw_pack(&g_cfg, page);
 
-    /* 原厂同款轮转: 已有内容就写下一页; 写满 16 页就整扇区擦掉从第 0 页重来 */
+    /* 官方同款轮转: 已有内容就写下一页; 写满 32 页就整区(2 扇区)擦掉从第 0 页重来 */
     uint8_t next = g_has_saved ? (uint8_t)((g_slot + 1u) % CONFIG_SLOT_COUNT) : 0u;
     uint32_t offset = CONFIG_FLASH_OFFSET + (uint32_t)next * CONFIG_SLOT_STRIDE;
 
     uint32_t ints = save_and_disable_interrupts();
     if (next == 0u) {
-        flash_range_erase(CONFIG_FLASH_OFFSET, FLASH_SECTOR_SIZE);
+        flash_range_erase(CONFIG_FLASH_OFFSET, CONFIG_FLASH_BYTES);
     }
     flash_range_program(offset, page, CONFIG_SLOT_STRIDE);
     restore_interrupts(ints);
@@ -218,7 +261,9 @@ void config_reset(void)
     /* 0xB5 的语义是擦除持久化配置。
      * 原实现只清 RAM，重启后旧配置又会从 Flash 读回来。 */
     uint32_t ints = save_and_disable_interrupts();
-    flash_range_erase(CONFIG_FLASH_OFFSET, FLASH_SECTOR_SIZE);
+    flash_range_erase(CONFIG_FLASH_OFFSET, CONFIG_FLASH_BYTES);
+    /* 旧的 v2 位置也擦掉, 否则重启后迁移逻辑会把旧配置又读回来 */
+    flash_range_erase(CONFIG_LEGACY_OFFSET, FLASH_SECTOR_SIZE);
     restore_interrupts(ints);
 
     config_defaults(&g_cfg);
