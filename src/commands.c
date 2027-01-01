@@ -33,6 +33,7 @@
 #define CMD_TOUCH_RAW     0xBBu
 #define CMD_TOUCH_STATS   0xBDu
 #define CMD_FW_ID         0xBEu   /* 读固件标识: 12 字节 ASCII */
+#define CMD_TOUCH_DRIFT   0xBFu   /* 触摸漂移: 32 路 int16 base-base_init, 64 字节 */
 
 static uint8_t state = 0;   /* 0 = 等命令, 1 = 收载荷 */
 static uint8_t pending_cmd = 0;
@@ -222,7 +223,14 @@ static void execute(uint8_t command)
         out[8] = (uint8_t)((s.timeouts >> 16) & 0xFFu);
         out[9] = (uint8_t)((s.timeouts >> 24) & 0xFFu);
         out[10] = s.polarity;
-        out[11] = 0u;
+        out[11] = s.drift_max;   /* 原来保留; 现在 = 最大漂移/32 (0..255) */
+        cdc_write_all(out, sizeof(out));
+        break;
+    }
+    case CMD_TOUCH_DRIFT: {
+        /* 64 字节: 32 路 int16 小端, 值 = base - 标定完成时的 base_init */
+        uint8_t out[64];
+        touch_debug_drift(out);
         cdc_write_all(out, sizeof(out));
         break;
     }

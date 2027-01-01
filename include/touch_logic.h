@@ -54,6 +54,7 @@ typedef struct {
 
     /* ---- 基线 / 量程 ---- */
     uint16_t base[TL_CH];
+    uint16_t base_init[TL_CH]; /* 标定完成时的基线快照(0xBF 漂移 = base - base_init) */
     uint16_t noise[TL_CH];
     uint8_t  thr[TL_CH];       /* 每通道阈值(官方 threshold[32]), 判定时从 value 减掉 */
     uint8_t  thr_mg;           /* 拍缝合并阈值(官方 threshold_mg) */
@@ -118,6 +119,7 @@ uint8_t  tl_value(const tl_t *tl, uint8_t ch);     /* 当帧瞬时强度 0..255 
 uint8_t  tl_strength(const tl_t *tl, uint8_t ch);  /* 峰值保持(上报用) 0..255 */
 uint16_t tl_raw(const tl_t *tl, uint8_t ch);
 uint16_t tl_baseline(const tl_t *tl, uint8_t ch);
+uint16_t tl_base_init(const tl_t *tl, uint8_t ch);  /* 标定基线快照(漂移参照) */
 uint8_t  tl_polarity(const tl_t *tl);
 void     tl_force_polarity(tl_t *tl, uint8_t pol);
 void     tl_set_backpalm_scope(tl_t *tl, uint32_t mask);

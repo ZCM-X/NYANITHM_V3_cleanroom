@@ -256,3 +256,13 @@ SHA256 F281EF15D355A85E4F0C7C28C862F4DCDC9F3FC4856BD932147902B598B90F2A
 
 产物：nyanithm_v3_community_beta_202701011617.uf2（102400 字节）
 SHA256 9186E6CF5CB604622A4159FA21190C26E6E78EC19070D1A683B90C9220C1405F
+
+## 追加：漂移自检（2027-01-01 16:19）
+
+- 标定完成时把 32 路基线快照进 `base_init[]`。
+- 新命令 `0xBF`：返回 32 路 `int16` 小端 = `base[i] - base_init[i]`（当前基线相对标定基线的漂移，counts），共 64 字节。
+- `0xBD` 的第 12 字节（原保留位）改为 `drift_max` = 32 路最大 |漂移| / 32，饱和 255。
+- 附 `web\漂移检测.html`：Web Serial 连上后点「读漂移」显示 32 路数值 + 最大漂移；「读统计」显示 frames/dt/timeouts/polarity/drift_max。
+
+产物：nyanithm_v3_community_beta_202701011619.uf2（102912 字节）
+SHA256 9EC6EECE398F319B19300F9B71956E642CA91E0B089DDA298379765575FC5793

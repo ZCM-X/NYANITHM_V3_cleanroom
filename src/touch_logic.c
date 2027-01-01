@@ -203,6 +203,7 @@ static void calibration_step(tl_t *tl, uint32_t now_ms)
             window_bad = true;
         }
         tl->base[i] = mean;
+        tl->base_init[i] = mean;   /* 漂移参照: 标定完成时的基线 */
         /* 量程起点: vmin 取标定窗口里这路自己的最低值, vmax 给一个初始量程.
          * 如果只把 vmin/vmax 设成 mean, 之后又无条件接受单次新低/新高, 时间一长
          * (大力拍打/毛刺) vmin 被拉得很低 -> span 变 -> lim = vmin + 30%*span 掉到
@@ -751,6 +752,11 @@ uint16_t tl_raw(const tl_t *tl, uint8_t ch)
 uint16_t tl_baseline(const tl_t *tl, uint8_t ch)
 {
     return (ch < TL_CH) ? tl->base[ch] : 0u;
+}
+
+uint16_t tl_base_init(const tl_t *tl, uint8_t ch)
+{
+    return (ch < TL_CH) ? tl->base_init[ch] : 0u;
 }
 
 uint8_t tl_polarity(const tl_t *tl)

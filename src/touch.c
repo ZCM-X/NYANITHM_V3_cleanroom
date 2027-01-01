@@ -191,5 +191,35 @@ touch_stats_t touch_stats(void)
     s.dt_ms = tl.dt_ms;
     s.timeouts = tl.timeouts;
     s.polarity = tl_polarity(&tl);
+    unsigned max_abs = 0u;
+    for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+        int32_t d = (int32_t)tl_baseline(&tl, (uint8_t)i) -
+                    (int32_t)tl_base_init(&tl, (uint8_t)i);
+        if (d < 0) {
+            d = -d;
+        }
+        if ((unsigned)d > max_abs) {
+            max_abs = (unsigned)d;
+        }
+    }
+    unsigned u = max_abs / 32u;
+    s.drift_max = (u > 255u) ? 255u : (uint8_t)u;
     return s;
+}
+
+void touch_debug_drift(uint8_t out[64])
+{
+    unsigned p = 0;
+    for (unsigned i = 0; i < TOUCH_CHANNEL_COUNT; ++i) {
+        int32_t dr = (int32_t)tl_baseline(&tl, (uint8_t)i) -
+                     (int32_t)tl_base_init(&tl, (uint8_t)i);
+        if (dr > 32767) {
+            dr = 32767;
+        } else if (dr < -32768) {
+            dr = -32768;
+        }
+        const int16_t v = (int16_t)dr;
+        out[p++] = (uint8_t)((uint16_t)v & 0xFFu);
+        out[p++] = (uint8_t)((uint16_t)v >> 8);
+    }
 }

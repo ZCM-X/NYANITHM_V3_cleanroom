@@ -41,11 +41,15 @@ void touch_backpalm_scope(uint32_t mask);
 /* 调试(0xBB): 32 路原始值 + 32 路基线(各 16bit 小端), 共 128 字节 */
 void touch_debug_raw(uint8_t out[128]);
 
+/* 调试(0xBF): 32 路漂移量(base - 标定基线), int16 小端, 共 64 字节 */
+void touch_debug_drift(uint8_t out[64]);
+
 typedef struct {
     uint32_t frames;      /* 已评估帧数 */
     uint16_t dt_ms;       /* 最近一帧间隔 */
     uint32_t timeouts;    /* 收不满一帧被迫超时评估的次数 */
     uint8_t  polarity;    /* 0 = 触摸时 raw 变大, 1 = 变小 */
+    uint8_t  drift_max;   /* 32 路里最大 |base - base_init| / 32, 饱和 255 */
 } touch_stats_t;
 
 touch_stats_t touch_stats(void);
