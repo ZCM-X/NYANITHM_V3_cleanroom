@@ -482,12 +482,15 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
                     assist = true;
                 }
 
-                /* 单样本起手: 新样本过 PRESS 门限就立刻判.
-                 * 之前弱信号还要求"上一个样本也过门限", 而 PSoC 一路样本周期约 11ms,
-                 * 等于每次轻拍都晚 ~11ms -> 游戏里一片 LATE. */
+                /* 起手: 强信号(v >= FAST_VALUE)立刻判; 弱信号(PRESS..FAST)要求上一个样本也过门限.
+                 * 全单样本起手会让噪声尖峰/手指刚靠近那一帧直接起手 -> 判定偏快且不稳;
+                 * 全双样本又让每次轻拍都晚一个 PSoC 样本周期(~11ms) -> 一片 LATE.
+                 * 把 FAST_VALUE 调到"正常拍子"的强度, 只有擦边弱信号才吃确认. */
                 const bool is_new = (tl->seq[i] != tl->seq_seen[i]);
-                const bool pressed = (v >= (uint8_t)NYAN_PRESS_VALUE);
-                if (pressed || assist) {
+                const bool strong = (v >= (uint8_t)NYAN_FAST_VALUE);
+                const bool weak_confirmed = (v >= (uint8_t)NYAN_PRESS_VALUE) &&
+                                            (tl->value_prev[i] >= (uint8_t)NYAN_PRESS_VALUE);
+                if (strong || weak_confirmed || assist) {
                     tl->on[i] = true;
                     tl->assisted[i] = assist;
                     tl->rel_ms[i] = 0u;
@@ -627,13 +630,15 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
                 tl->vmax[i] = tl->raw[i];
             }
         }
-        /* 空闲足够久 & 当前 raw 高于 vmin -> 让 vmin 慢慢回涨, 防止量程被低毛刺永久拉爆 */
+        /* 空闲足够久 & 当前 raw 高于 vmin -> 让 vmin 慢慢回涨, 防止量程被低毛刺永久拉爆.
+         * 按时间算: 原实现是每次判定(3ms) +1; 判定节流改成 1ms 后不能按次数算. */
         if (tl->on[i] || tl->value[i] != 0u) {
             tl->idle_frames[i] = 0u;
-        } else if (tl->idle_frames[i] < 0xFFFFu) {
-            tl->idle_frames[i]++;
+        } else if ((uint32_t)tl->idle_frames[i] + tl->dt_ms <= 0xFFFFu) {
+            tl->idle_frames[i] = (uint16_t)(tl->idle_frames[i] + tl->dt_ms);
         }
-        if (tl->idle_frames[i] > 300u && (int32_t)tl->raw[i] > (int32_t)tl->vmin[i]) {
+        if (tl->idle_frames[i] > 900u && (int32_t)tl->raw[i] > (int32_t)tl->vmin[i] &&
+            (tl->idle_frames[i] % 3u) == 0u) {
             tl->vmin[i]++;
         }
         int32_t span = (int32_t)tl->vmax[i] - (int32_t)tl->vmin[i];
@@ -689,8 +694,18 @@ void tl_evaluate(tl_t *tl, uint32_t now_ms)
         if (v >= tl->level[i]) {
             tl->level[i] = v;
         } else {
-            uint8_t fall = (uint8_t)(tl->level[i] / NYAN_STRENGTH_FALL_DIV);
-            tl->level[i] = (uint8_t)(tl->level[i] - (fall ? fall : 1u));
+            /* 按时间衰减: 原来是每次判定(3ms)减一半; 判定节流变成 1ms 后要按 dt 折算,
+             * 否则判定频率一变, 上报强度的回落速度就跟着变 3 倍. */
+            uint32_t fall = ((uint32_t)tl->level[i] * (uint32_t)tl->dt_ms) /
+                            ((uint32_t)NYAN_STRENGTH_FALL_DIV * 3u);
+            if (fall == 0u) {
+                fall = 1u;
+            }
+            if (fall >= (uint32_t)tl->level[i]) {
+                tl->level[i] = 0u;
+            } else {
+                tl->level[i] = (uint8_t)(tl->level[i] - fall);
+            }
         }
     }
 }

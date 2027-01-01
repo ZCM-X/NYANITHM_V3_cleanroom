@@ -110,7 +110,7 @@
 #define NYAN_PRESS_VALUE        46u
 #define NYAN_RELEASE_VALUE      26u
 #define NYAN_BRIDGE_VALUE       18u
-#define NYAN_FAST_VALUE         150u
+#define NYAN_FAST_VALUE         90u
 
 /* 卡死保护: 通道处于"按着但强度低于起手门限"(26~49 那段迟滞带)超过这么久,
  * 就强制释放并把基线重定到当前值.
@@ -368,7 +368,7 @@
  * NYAN_FW_TAG:     测试号/构建时间(由 build.ps1 自动写成 beta_yyyyMMddHHmm)。
  * 上位机发 0xBE 读回 32 字节 ASCII, 例如 "NYAN-V3 community beta_202612082120"。 */
 #define NYAN_FW_EDITION        "community"
-#define NYAN_FW_TAG            "beta_202701011455"
+#define NYAN_FW_TAG            "beta_202701011617"
 #define NYAN_FW_ID             "NYAN-V3 " NYAN_FW_EDITION " " NYAN_FW_TAG
 
 /* =====================================================================
